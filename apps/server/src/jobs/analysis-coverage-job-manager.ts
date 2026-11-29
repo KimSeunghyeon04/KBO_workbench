@@ -5,7 +5,11 @@ import { ComputationBusyError } from "../computation-pool.js";
 interface Task {
   inspection: CoverageInspection;
   state: AnalysisCoveragePreparation["state"];
+  waiters: ((prepared: boolean) => void)[];
+  failedAt?: number;
 }
+
+const automaticRetryMs = 5 * 60_000;
 
 /** Demand-driven, disposable preparation; one season in memory, at most 16 queued scopes. */
 export class AnalysisCoverageJobManager {
@@ -19,6 +23,7 @@ export class AnalysisCoverageJobManager {
       signal: AbortSignal,
     ) => Promise<unknown>,
     private readonly reportFailure: (error: unknown) => void,
+    private readonly now = Date.now,
   ) {}
 
   public ensure(inspection: CoverageInspection, retry = false): AnalysisCoveragePreparation {
@@ -39,7 +44,7 @@ export class AnalysisCoverageJobManager {
         }
       }
     }
-    const task: Task = { inspection, state: "preparing" };
+    const task: Task = { inspection, state: "preparing", waiters: [] };
     this.tasks.set(sourceKey, task);
     this.queue.push(task);
     this.pump();
@@ -50,11 +55,25 @@ export class AnalysisCoverageJobManager {
     return { state: this.tasks.get(sourceKey)?.state ?? ("missing" as const) };
   }
 
+  public async prepareInBackground(inspection: CoverageInspection): Promise<boolean> {
+    const failedAt = this.tasks.get(inspection.sourceKey)?.failedAt;
+    const retry = failedAt !== undefined && this.now() - failedAt >= automaticRetryMs;
+    this.ensure(inspection, retry);
+    const task = this.tasks.get(inspection.sourceKey);
+    return task === undefined || task.state === "failed"
+      ? false
+      : new Promise((resolve) => task.waiters.push(resolve));
+  }
+
   public async close(): Promise<void> {
     this.abort.abort();
-    this.queue.length = 0;
+    for (const task of this.queue.splice(0)) this.settle(task, false);
     await this.active;
     this.tasks.clear();
+  }
+
+  private settle(task: Task, prepared: boolean) {
+    for (const resolve of task.waiters.splice(0)) resolve(prepared);
   }
 
   private pump(): void {
@@ -65,9 +84,12 @@ export class AnalysisCoverageJobManager {
       .then(() => this.prepare(task.inspection, this.abort.signal))
       .then(() => {
         this.tasks.delete(task.inspection.sourceKey);
+        this.settle(task, true);
       })
       .catch((error: unknown) => {
         task.state = "failed";
+        task.failedAt = this.now();
+        this.settle(task, false);
         if (!this.abort.signal.aborted) this.reportFailure(error);
       })
       .finally(() => {

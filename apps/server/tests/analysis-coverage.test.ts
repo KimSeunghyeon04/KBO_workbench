@@ -94,3 +94,43 @@ it("returns 202 without waiting, coalesces preparation, and exposes failure/retr
     vi.restoreAllMocks();
   }
 });
+
+it("joins the same source preparation when a season was queued before the screen opened", async () => {
+  const expected = coverageFixture();
+  const inspection = { sourceKey: "a".repeat(64), scope: expected.scope, response: null };
+  const inspect = vi
+    .spyOn(AnalysisCoverageRepository.prototype, "inspect")
+    .mockResolvedValue(inspection);
+  const pending = Promise.withResolvers<typeof expected>();
+  const read = vi
+    .spyOn(AnalysisCoverageRepository.prototype, "read")
+    .mockReturnValue(pending.promise);
+  const app = Fastify();
+  const pool = new Pool();
+  let prepare: ((season: number, signal: AbortSignal) => Promise<void>) | undefined;
+  await app.register(analysisCoverageRoutes, {
+    pool,
+    calibrate: vi.fn(),
+    onPrepare: (callback) => {
+      prepare = callback;
+    },
+  });
+  try {
+    if (prepare === undefined) throw new Error("Missing season preparation callback");
+    const warming = prepare(2025, new AbortController().signal);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    const url = "/api/v2/analysis/coverage?season=2025";
+    expect((await app.inject(url)).statusCode).toBe(202);
+    expect(read).toHaveBeenCalledOnce();
+    inspect.mockResolvedValue({ ...inspection, response: expected });
+    pending.resolve(expected);
+    await warming;
+    expect((await app.inject(url)).json()).toEqual(expected);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    pending.resolve(expected);
+    await app.close();
+    await pool.end();
+    vi.restoreAllMocks();
+  }
+});

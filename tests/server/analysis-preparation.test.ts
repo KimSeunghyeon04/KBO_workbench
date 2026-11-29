@@ -245,6 +245,37 @@ it("isolates classification errors and resumes interrupted work without blocking
   }
 });
 
+it("prepares recent read scopes after classification without delaying model readiness", async () => {
+  await using dir = await mkdtempDisposable(path.join(tmpdir(), "kbo-preparation-reads-"));
+  const workspace = await StagingWorkspace.open(dir.path);
+  const h = harness(workspace);
+  const pending = Promise.withResolvers<undefined>();
+  const reads = vi.fn(async () => {
+    expect(h.order.slice(0, 2)).toEqual(["classify:2026", "classify:2025"]);
+    await pending.promise;
+  });
+  const detach = h.manager.attachReadPreparation(reads);
+  try {
+    h.setBusy(true);
+    await h.manager.check();
+    expect(reads).not.toHaveBeenCalled();
+    h.setBusy(false);
+    await h.manager.check();
+    expect(reads).toHaveBeenCalledExactlyOnceWith(2026, expect.any(AbortSignal));
+    expect((await workspace.analysisPreparation.read(2026))?.state).toBe("ready");
+    pending.resolve(undefined);
+    await vi.waitFor(() => expect(reads).toHaveBeenLastCalledWith(2025, expect.any(AbortSignal)));
+    detach();
+    await h.manager.check();
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    pending.resolve(undefined);
+    detach();
+    await h.manager.close();
+    await workspace.close();
+  }
+});
+
 it("refreshes legacy ready seasons immediately and preserves manual mode", async () => {
   await using dir = await mkdtempDisposable(path.join(tmpdir(), "kbo-preparation-legacy-"));
   const workspace = await StagingWorkspace.open(dir.path);

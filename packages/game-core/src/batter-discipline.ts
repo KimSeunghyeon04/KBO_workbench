@@ -9,7 +9,13 @@ import type {
   DisciplinePeriodInput,
 } from "@kbo/contracts";
 import { crossingTime, pitchComparisonStart } from "./pitch-trajectory.js";
-import { compareDisciplineCourses, conventionalCourseRates } from "./batter-course-comparison.js";
+import {
+  compareDisciplineCourses,
+  conventionalCourseRates,
+  unitDisciplineSample,
+  type DisciplineTally,
+  type WeightedDisciplineSample,
+} from "./batter-course-comparison.js";
 import { STRIKE_ZONE_HALF_WIDTH_FEET } from "./strike-zone.js";
 import { observedPitchLocation } from "./pitch-location.js";
 
@@ -168,22 +174,139 @@ const stratum = (p: DisciplinePoint): string =>
   ]);
 const rate = (n: number, d: number): number | null => (d === 0 ? null : n / d);
 
+type PreparedRow = PreparedDisciplineSeason["rows"][number];
+type Conditions = Pick<PreparedRow, "balls" | "strikes" | "pitchType" | "stance">;
+interface SampleBucket {
+  rows: PreparedRow[];
+  points: PreparedPoint[];
+}
+interface LeagueBucket {
+  counts: readonly WeightedDisciplineSample<Conditions>[];
+  controls?: {
+    rows: readonly WeightedDisciplineSample<PreparedRow>[];
+    points: readonly WeightedDisciplineSample<PreparedPoint>[];
+  };
+}
+interface DisciplineIndex {
+  batters: ReadonlyMap<string, SampleBucket>;
+  days: ReadonlyMap<string, SampleBucket>;
+  league: LeagueBucket;
+  dailyLeague: Map<string, LeagueBucket>;
+  recentControlDays: Set<LeagueBucket>;
+}
+const indexes = new WeakMap<PreparedDisciplineSeason, DisciplineIndex>();
+const emptyBucket: SampleBucket = { rows: [], points: [] };
+
+function sampleBucket(buckets: Map<string, SampleBucket>, key: string): SampleBucket {
+  let bucket = buckets.get(key);
+  if (bucket === undefined) {
+    bucket = { rows: [], points: [] };
+    buckets.set(key, bucket);
+  }
+  return bucket;
+}
+
+function aggregateSamples<T extends { swing: boolean }>(
+  samples: readonly T[],
+  key: (sample: T) => string,
+): WeightedDisciplineSample<T>[] {
+  const groups = new Map<string, WeightedDisciplineSample<T>>();
+  for (const sample of samples) {
+    const group = key(sample);
+    const tally = groups.get(group);
+    if (tally === undefined) groups.set(group, unitDisciplineSample(sample));
+    else {
+      tally.pitches++;
+      tally.swings += Number(sample.swing);
+    }
+  }
+  return [...groups.values()];
+}
+
+function conditions(p: Conditions) {
+  return [p.balls, p.strikes, p.pitchType, p.stance];
+}
+
+function deltaGroup(value: number | null): string | null {
+  return value === null ? null : String(bin(value, cuts));
+}
+
+function leagueBucket(points: readonly PreparedPoint[]): LeagueBucket {
+  return { counts: aggregateSamples(points, (p) => JSON.stringify(conditions(p))) };
+}
+
+function leagueControls(
+  bucket: LeagueBucket,
+  samples: Pick<PreparedDisciplineSeason, "rows" | "points">,
+) {
+  // The same compact control bucket supplies every display group. Raw nullable
+  // pitch types stay distinct in strata even though the public unknown filter selects both.
+  bucket.controls ??= {
+    rows: aggregateSamples(
+      samples.rows.filter((p) => p.eligible && p.inZone !== null),
+      (p) => JSON.stringify([...conditions(p), p.inZone]),
+    ),
+    points: aggregateSamples(samples.points, (p) =>
+      JSON.stringify([
+        stratum(p),
+        p.expectedInZone,
+        deltaGroup(p.deltaXCm),
+        deltaGroup(p.deltaZCm),
+        deltaGroup(p.deltaMs),
+      ]),
+    ),
+  };
+  return bucket.controls;
+}
+
+function disciplineIndex(season: PreparedDisciplineSeason): DisciplineIndex {
+  let index = indexes.get(season);
+  if (index !== undefined) return index;
+  const batters = new Map<string, SampleBucket>();
+  const days = new Map<string, SampleBucket>();
+  for (const row of season.rows) {
+    sampleBucket(batters, row.batterId).rows.push(row);
+    sampleBucket(days, row.gameDate).rows.push(row);
+  }
+  for (const point of season.points) {
+    sampleBucket(batters, point.batterId).points.push(point);
+    sampleBucket(days, point.gameDate).points.push(point);
+  }
+  index = {
+    batters,
+    days,
+    league: leagueBucket(season.points),
+    dailyLeague: new Map(),
+    recentControlDays: new Set(),
+  };
+  indexes.set(season, index);
+  return index;
+}
+
+export function prepareDisciplineIndex(season: PreparedDisciplineSeason): void {
+  leagueControls(disciplineIndex(season).league, season);
+}
+
+function subtractSample<T extends { swing: boolean }>(sample: T): WeightedDisciplineSample<T> {
+  return { sample, pitches: -1, swings: -Number(sample.swing) };
+}
+
 function summarize(
   keys: readonly string[],
   selected: readonly PreparedPoint[],
-  controls: readonly PreparedPoint[],
+  controls: readonly WeightedDisciplineSample<PreparedPoint>[],
   groupKey: (p: DisciplinePoint) => string | null,
 ): DisciplineGroup[] {
-  const league = new Map<string, { pitches: number; swings: number }>();
+  const league = new Map<string, DisciplineTally>();
   const groupTotals = new Map<string, number>();
-  for (const p of controls) {
-    const group = groupKey(p);
+  for (const { sample, pitches, swings } of controls) {
+    const group = groupKey(sample);
     if (group === null) continue;
-    groupTotals.set(group, (groupTotals.get(group) ?? 0) + 1);
-    const key = JSON.stringify([group, stratum(p)]);
+    groupTotals.set(group, (groupTotals.get(group) ?? 0) + pitches);
+    const key = JSON.stringify([group, stratum(sample)]);
     const entry = league.get(key) ?? { pitches: 0, swings: 0 };
-    entry.pitches++;
-    entry.swings += Number(p.swing);
+    entry.pitches += pitches;
+    entry.swings += swings;
     league.set(key, entry);
   }
   const groups = new Map(
@@ -226,33 +349,72 @@ function summarize(
   }));
 }
 
+function disciplineScope(season: number, query: DisciplineQuery) {
+  if (query.season !== season) throw new Error("Discipline season mismatch");
+  return resolveAnalysisScope({
+    season,
+    ...(query.competition === undefined ? {} : { competition: query.competition }),
+    ...(query.dateFrom === undefined ? {} : { dateFrom: query.dateFrom }),
+    ...(query.dateTo === undefined ? {} : { dateTo: query.dateTo }),
+  });
+}
+
 function selectDisciplineSample(
   season: PreparedDisciplineSeason,
   batterId: string,
   query: DisciplineQuery,
 ) {
-  if (query.season !== season.snapshot.season) throw new Error("Discipline season mismatch");
-  const scope = resolveAnalysisScope({
-    season: query.season,
-    ...(query.competition === undefined ? {} : { competition: query.competition }),
-    ...(query.dateFrom === undefined ? {} : { dateFrom: query.dateFrom }),
-    ...(query.dateTo === undefined ? {} : { dateTo: query.dateTo }),
-  });
-  const inTarget = (p: { gameDate: string }) => inAnalysisPeriod(p.gameDate, scope);
-  const inControl = (p: { gameDate: string }) => query.leaguePeriod !== "target" || inTarget(p);
-  type Pitch = PreparedDisciplineSeason["rows"][number] | PreparedPoint;
-  const selectTarget = (p: Pitch) => p.batterId === batterId && matches(p, query) && inTarget(p);
-  const selectControl = (p: Pitch) => p.batterId !== batterId && matches(p, query) && inControl(p);
+  const scope = disciplineScope(season.snapshot.season, query);
+  const index = disciplineIndex(season);
+  const batter = index.batters.get(batterId) ?? emptyBucket;
+  const target = (p: Conditions & { gameDate: string }) =>
+    matches(p, query) && inAnalysisPeriod(p.gameDate, scope);
+  const datedLeague =
+    query.leaguePeriod === "target" && (scope.dateFrom !== null || scope.dateTo !== null);
+  const inLeague = datedLeague ? target : (p: Conditions) => matches(p, query);
+  const buckets: {
+    totals: LeagueBucket;
+    samples: Pick<PreparedDisciplineSeason, "rows" | "points">;
+  }[] = [];
+  if (datedLeague) {
+    for (const [date, samples] of index.days) {
+      if (!inAnalysisPeriod(date, scope)) continue;
+      let totals = index.dailyLeague.get(date);
+      if (totals === undefined) {
+        totals = leagueBucket(samples.points);
+        index.dailyLeague.set(date, totals);
+      }
+      buckets.push({ samples, totals });
+    }
+  } else {
+    buckets.push({ samples: season, totals: index.league });
+  }
+  const ownLeaguePoints = batter.points.filter(inLeague);
+  const leagueLocationPitches =
+    buckets.reduce(
+      (count, { totals }) =>
+        count +
+        totals.counts.reduce(
+          (n, { sample, pitches }) => n + (matches(sample, query) ? pitches : 0),
+          0,
+        ),
+      0,
+    ) - ownLeaguePoints.length;
   return {
-    targetRows: season.rows.filter(selectTarget),
-    selected: season.points.filter(selectTarget),
-    selectControl,
+    index,
+    batter,
+    targetRows: batter.rows.filter(target),
+    selected: batter.points.filter(target),
+    inLeague,
+    buckets,
+    ownLeaguePoints,
+    leagueLocationPitches,
   };
 }
 
 function disciplineCoverage(
   targetRows: PreparedDisciplineSeason["rows"],
-  selected: readonly PreparedPoint[],
+  selected: readonly Pick<PreparedPoint, "expectedInZone">[],
   leagueLocationPitches: number,
 ): DisciplineResponse["coverage"] {
   const eligible = targetRows.filter((p) => p.eligible).length;
@@ -266,16 +428,75 @@ function disciplineCoverage(
   };
 }
 
-export function summarizeDisciplinePeriod(
+type PeriodPoint = Pick<
+  PreparedPoint,
+  "gameDate" | "balls" | "strikes" | "pitchType" | "stance" | "swing" | "whiff" | "expectedInZone"
+>;
+
+export interface PreparedDisciplinePeriodSeason {
+  snapshot: Pick<PreparedDisciplineSeason["snapshot"], "season" | "sourceHash">;
+  batters: ReadonlyMap<string, { rows: readonly PreparedRow[]; points: readonly PeriodPoint[] }>;
+  league: readonly WeightedDisciplineSample<Conditions & { gameDate: string }>[];
+}
+
+export function prepareDisciplinePeriodSeason(
   season: PreparedDisciplineSeason,
+): PreparedDisciplinePeriodSeason {
+  const batters = new Map<string, { rows: readonly PreparedRow[]; points: PeriodPoint[] }>();
+  const league = new Map<string, WeightedDisciplineSample<Conditions & { gameDate: string }>>();
+  for (const [batterId, { rows, points }] of disciplineIndex(season).batters) {
+    const periodPoints: PeriodPoint[] = [];
+    for (const {
+      gameDate,
+      balls,
+      strikes,
+      pitchType,
+      stance,
+      swing,
+      whiff,
+      expectedInZone,
+    } of points) {
+      const key = JSON.stringify([gameDate, balls, strikes, pitchType, stance]);
+      const count = league.get(key);
+      if (count === undefined)
+        league.set(key, {
+          sample: { gameDate, balls, strikes, pitchType, stance },
+          pitches: 1,
+          swings: 0,
+        });
+      else count.pitches++;
+      periodPoints.push({
+        gameDate,
+        balls,
+        strikes,
+        pitchType,
+        stance,
+        swing,
+        whiff,
+        expectedInZone,
+      });
+    }
+    batters.set(batterId, { rows, points: periodPoints });
+  }
+  const { season: year, sourceHash } = season.snapshot;
+  return { snapshot: { season: year, sourceHash }, batters, league: [...league.values()] };
+}
+
+export function summarizePreparedDisciplinePeriod(
+  season: PreparedDisciplinePeriodSeason,
   batterId: string,
   query: DisciplineQuery,
 ): DisciplinePeriodInput {
-  const { targetRows, selected, selectControl } = selectDisciplineSample(season, batterId, query);
-  const leagueLocationPitches = season.points.reduce(
-    (n, pitch) => n + Number(selectControl(pitch)),
-    0,
-  );
+  const scope = disciplineScope(season.snapshot.season, query);
+  const target = (p: Conditions & { gameDate: string }) =>
+    matches(p, query) && inAnalysisPeriod(p.gameDate, scope);
+  const inLeague = query.leaguePeriod === "target" ? target : (p: Conditions) => matches(p, query);
+  const batter = season.batters.get(batterId) ?? emptyBucket;
+  const targetRows = batter.rows.filter(target);
+  const selected = batter.points.filter(target);
+  const leagueLocationPitches =
+    season.league.reduce((n, { sample, pitches }) => n + (inLeague(sample) ? pitches : 0), 0) -
+    batter.points.filter(inLeague).length;
   let mapSwings = 0;
   let mapWhiffs = 0;
   for (const pitch of selected) {
@@ -293,20 +514,52 @@ export function summarizeDisciplinePeriod(
   };
 }
 
+export function summarizeDisciplinePeriod(
+  season: PreparedDisciplineSeason,
+  batterId: string,
+  query: DisciplineQuery,
+): DisciplinePeriodInput {
+  return summarizePreparedDisciplinePeriod(prepareDisciplinePeriodSeason(season), batterId, query);
+}
+
 export function analyzeBatterDiscipline(
   season: PreparedDisciplineSeason,
   batterId: string,
   query: DisciplineQuery,
 ): DisciplineResponse {
-  const { targetRows, selected, selectControl } = selectDisciplineSample(season, batterId, query);
-  const controls = season.points.filter(selectControl);
+  const {
+    index,
+    batter,
+    targetRows,
+    selected,
+    buckets,
+    ownLeaguePoints,
+    inLeague,
+    leagueLocationPitches,
+  } = selectDisciplineSample(season, batterId, query);
+  const controls = ownLeaguePoints.map(subtractSample);
+  const controlRows = batter.rows
+    .filter((p) => p.eligible && p.inZone !== null && inLeague(p))
+    .map(subtractSample);
+  for (const { samples, totals } of buckets) {
+    const league = leagueControls(totals, samples);
+    if (totals !== index.league) {
+      const recent = index.recentControlDays;
+      recent.delete(totals);
+      recent.add(totals);
+      const oldest = recent.values().next().value;
+      if (recent.size > 32 && oldest !== undefined) {
+        delete oldest.controls;
+        recent.delete(oldest);
+      }
+    }
+    for (const item of league.points) if (matches(item.sample, query)) controls.push(item);
+    for (const item of league.rows) if (matches(item.sample, query)) controlRows.push(item);
+  }
   const summarizeGroups = (keys: string[], key: (p: DisciplinePoint) => string | null) =>
     summarize(keys, selected, controls, key);
   const deviation = (axis: "deltaXCm" | "deltaZCm" | "deltaMs") =>
-    summarizeGroups(["0", "1", "2", "3", "4", "5"], (p) => {
-      const value = p[axis];
-      return value === null ? null : String(bin(value, cuts));
-    });
+    summarizeGroups(["0", "1", "2", "3", "4", "5"], (p) => deltaGroup(p[axis]));
   const summaryKeys = ["zone", "outside"];
   const reference = season.snapshot.reference;
   return {
@@ -323,16 +576,12 @@ export function analyzeBatterDiscipline(
             firstGameDate: reference.summary.firstGameDate,
             lastGameDate: reference.summary.lastGameDate,
           },
-    pitchTypes: [
-      ...new Set(
-        season.rows.filter((p) => p.batterId === batterId).map((p) => p.pitchType ?? "구종 미상"),
-      ),
-    ].sort(),
-    coverage: disciplineCoverage(targetRows, selected, controls.length),
+    pitchTypes: [...new Set(batter.rows.map((p) => p.pitchType ?? "구종 미상"))].sort(),
+    coverage: disciplineCoverage(targetRows, selected, leagueLocationPitches),
     summary: summarizeGroups(summaryKeys, (p) => (p.inZone ? "zone" : "outside")),
     courseComparison: compareDisciplineCourses(
       targetRows,
-      season.rows.filter(selectControl),
+      controlRows,
       selected,
       controls,
       stratum,

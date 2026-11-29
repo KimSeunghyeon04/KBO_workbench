@@ -12,6 +12,7 @@ import { canonicalStringify } from "@kbo/contracts";
 import type { AnalysisModelJobManager } from "./analysis-model-job-manager.js";
 
 type SeasonSource = Awaited<ReturnType<GameCompetitionRepository["seasons"]>>[number];
+type PrepareSeasonReads = (season: number, signal: AbortSignal) => Promise<void>;
 const retryMs = 6 * 60 * 60_000;
 
 function matchesSource(
@@ -41,6 +42,10 @@ export class AnalysisPreparationManager {
   private active: Promise<void> | null = null;
   private closed = false;
   private readonly controller = new AbortController();
+  private readPreparation: { prepare: PrepareSeasonReads; controller: AbortController } | undefined;
+  private readPreparationActive: Promise<void> | undefined;
+  private readSources: Map<number, SeasonSource> | undefined;
+  private readonly changedReads = new Map<number, SeasonSource>();
   public constructor(
     private readonly repository: Pick<
       GameCompetitionRepository,
@@ -63,6 +68,16 @@ export class AnalysisPreparationManager {
   ) {}
   public start() {
     this.wake(0);
+  }
+
+  public attachReadPreparation(prepare: PrepareSeasonReads): () => void {
+    const controller = new AbortController();
+    this.readPreparation = { prepare, controller };
+    this.wake();
+    return () => {
+      controller.abort();
+      if (this.readPreparation?.controller === controller) this.readPreparation = undefined;
+    };
   }
   public wake(delay = 10_000) {
     if (this.closed || !this.automatic) return;
@@ -203,6 +218,7 @@ export class AnalysisPreparationManager {
   private async run() {
     const sources = await this.repository.seasons();
     const pending: SeasonSource[] = [];
+    const changedReads = new Set<number>();
     const classifications: {
       source: SeasonSource;
       checkpoint: CompetitionClassificationCheckpoint | null;
@@ -210,6 +226,11 @@ export class AnalysisPreparationManager {
     for (const source of sources) {
       const saved = await this.store.read(source.season);
       const checkpoint = await this.store.readClassification(source.season);
+      if (
+        (saved !== null && !matchesSource(saved, source)) ||
+        (checkpoint !== null && !matchesSource(checkpoint, source))
+      )
+        changedReads.add(source.season);
       const now = this.now().getTime();
       const classificationDue =
         !matchesClassification(checkpoint, source) ||
@@ -224,7 +245,10 @@ export class AnalysisPreparationManager {
           : saved.state !== "ready");
       if (classificationDue || modelsDue) pending.push(source);
     }
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      this.prepareReads(sources, changedReads);
+      return;
+    }
     const firstSeason = Math.min(...pending.map((source) => source.season));
     // Older source changes also invalidate models applied in later stored seasons.
     const affected = sources.filter((source) => source.season >= firstSeason);
@@ -236,6 +260,7 @@ export class AnalysisPreparationManager {
     // Unknown games stay excluded from regular-season facts. Existing model gates still
     // decide whether the remaining verified sample supports an estimate.
     const classified = await this.repository.seasons();
+    this.prepareReads(classified, changedReads);
     const modelTargets = affected.map((source) => {
       const current = classified.find((row) => row.season === source.season);
       return {
@@ -269,10 +294,52 @@ export class AnalysisPreparationManager {
     }
   }
 
+  private prepareReads(sources: readonly SeasonSource[], changed: ReadonlySet<number>): void {
+    const lane = this.readPreparation;
+    if (lane === undefined || lane.controller.signal.aborted) return;
+    const previous = this.readSources;
+    this.readSources = new Map(sources.map((source) => [source.season, source]));
+    for (const source of sources) {
+      const before = previous?.get(source.season);
+      if (
+        changed.has(source.season) ||
+        (previous !== undefined && !matchesSource(before ?? null, source))
+      )
+        this.changedReads.set(source.season, source);
+    }
+    if (this.readPreparationActive !== undefined || this.importBusy()) return;
+    const recent = [...sources].sort((a, b) => b.season - a.season).slice(0, 2);
+    const older = [...this.changedReads.values()].find(
+      (source) => !recent.some((current) => current.season === source.season),
+    );
+    const candidates = older === undefined ? recent : [...recent, older];
+    const signal = lane.controller.signal;
+    this.readPreparationActive = (async () => {
+      for (const source of candidates) {
+        if (signal.aborted || this.importBusy()) return;
+        try {
+          await lane.prepare(source.season, signal);
+          if (matchesSource(this.changedReads.get(source.season) ?? null, source))
+            this.changedReads.delete(source.season);
+        } catch (error: unknown) {
+          if (signal.aborted) return;
+          this.reportError(error);
+          if (matchesSource(this.changedReads.get(source.season) ?? null, source)) {
+            this.changedReads.delete(source.season);
+            this.changedReads.set(source.season, source);
+          }
+        }
+      }
+    })().finally(() => {
+      this.readPreparationActive = undefined;
+    });
+  }
+
   public async close() {
     this.closed = true;
     clearTimeout(this.timer);
     this.controller.abort();
-    await this.active;
+    this.readPreparation?.controller.abort();
+    await Promise.all([this.active, this.readPreparationActive]);
   }
 }

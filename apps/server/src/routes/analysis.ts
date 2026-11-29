@@ -30,6 +30,7 @@ import { parkEnvironmentRoutes } from "./park-environment.js";
 import { pitchLocationRoutes } from "./pitch-location.js";
 import { pitchAnglesRoutes } from "./pitch-angles.js";
 import { pitchReleaseRoutes } from "./pitch-release.js";
+import type { AnalysisPreparationManager } from "../jobs/analysis-preparation-manager.js";
 
 type Options = Pick<RouteContext, "pool"> & {
   careerRoot?: string;
@@ -41,25 +42,46 @@ type Options = Pick<RouteContext, "pool"> & {
   qualityModels: Pick<PitchQualityWorkspace, "read">;
   matchupModels: Pick<MatchupModelWorkspace, "read">;
   parkModels: Pick<ParkEnvironmentWorkspace, "read">;
+  preparation?: Pick<AnalysisPreparationManager, "attachReadPreparation">;
 };
 /** Composition only: trajectory and fixed-model consumers share a bounded CPU pool. */
 export const analysisRoutes: FastifyPluginAsyncTypebox<Options> = async (app, context) => {
   const workers = new ComputationPool(1, 16);
   const computation = createPitchAnalysisComputation(workers);
   const outcomeSamples = new BoundedReadCache<PitchOutcomeSnapshot>(16 * 1024 * 1024, 32, 300_000);
+  const prepareSeason: ((season: number, signal: AbortSignal) => Promise<void>)[] = [];
   await app.register(pitchAnalysisRoutes, { ...context, computation });
   await app.register(batterDisciplineRoutes, {
     pool: context.pool,
     references: context.references,
     disciplinePrepared: context.disciplinePrepared,
     computeReference: computation.reference,
+    onPrepare: (prepare) => prepareSeason.push(prepare),
   });
   await app.register(analysisCoverageRoutes, {
     pool: context.pool,
     calibrations: context.calibrations,
     calibrate: computation.calibration,
     summaries: context.summaries,
+    onPrepare: (prepare) => prepareSeason.push(prepare),
   });
+  if (context.preparation !== undefined) {
+    const detach = context.preparation.attachReadPreparation(async (season, signal) => {
+      const errors: unknown[] = [];
+      for (const prepare of prepareSeason) {
+        signal.throwIfAborted();
+        try {
+          await prepare(season, signal);
+        } catch (error: unknown) {
+          signal.throwIfAborted();
+          errors.push(error);
+        }
+      }
+      if (errors.length > 0)
+        throw new AggregateError(errors, `${season} season reads preparation failed`);
+    });
+    app.addHook("preClose", async () => detach());
+  }
   await app.register(playerStatisticsRoutes, {
     pool: context.pool,
     ...(context.careerRoot === undefined ? {} : { careerRoot: context.careerRoot }),

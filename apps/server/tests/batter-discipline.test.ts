@@ -14,6 +14,93 @@ import { installHttpErrorHandler } from "../src/http-error-handler.js";
 import { disciplineRow, disciplineSnapshot } from "../../../tests/helpers/batter-discipline.js";
 
 describe("batter discipline API and worker", () => {
+  it("warms the stored season once and serves the same details and period after restart", async () => {
+    await using directory = await mkdtempDisposable(path.join(tmpdir(), "discipline-warm-"));
+    const scope = { season: 2024, competition: "regular" } as const;
+    const source = disciplineSnapshot([disciplineRow({ pitchId: "target" })]);
+    const snapshot = vi.fn(async (_season: number, known?: string) => ({
+      ...source,
+      rows: known === source.sourceHash ? null : source.rows,
+    }));
+    const store = new DisciplinePreparedWorkspace(
+      directory.path,
+      vi.fn(async () => {}),
+    );
+    const cache = { store, sourceHash: async () => source.sourceHash, reportError: vi.fn() };
+    const service = new BatterDisciplineService({ snapshot }, cache);
+    let original;
+    try {
+      await service.prepare(scope, new AbortController().signal);
+      expect(await store.read(scope)).toBeDefined();
+      await service.prepare(scope, new AbortController().signal);
+      expect(snapshot).toHaveBeenCalledOnce();
+      original = await service.analyze(scope, "b1");
+      expect(original.points.map(({ pitchId }) => pitchId)).toEqual(["target"]);
+    } finally {
+      await service.close();
+    }
+    snapshot.mockClear();
+    const restored = new BatterDisciplineService({ snapshot }, cache);
+    try {
+      await restored.prepare(scope, new AbortController().signal);
+      expect(snapshot).toHaveBeenCalledExactlyOnceWith(scope.season, source.sourceHash, {
+        competition: "regular",
+      });
+      expect(await restored.analyzePeriod(scope, "b1")).toMatchObject({
+        coverage: { actualPitches: 1 },
+      });
+      expect(await restored.analyze(scope, "b1")).toEqual(original);
+      expect(snapshot.mock.calls.every(([, hash]) => hash === source.sourceHash)).toBe(true);
+    } finally {
+      await restored.close();
+    }
+  });
+  it("uses prepared period counts for two seasons without restoring either detailed file", async () => {
+    const signal = new AbortController().signal;
+    const scopes = [
+      { season: 2024, competition: "regular" },
+      { season: 2025, competition: "regular" },
+    ] as const;
+    const file = new Map<number, Uint8Array>();
+    const hash = (season: number) => (season === 2024 ? "a" : "b").repeat(64);
+    const snapshot = vi.fn(async (season: number, known?: string) => ({
+      ...disciplineSnapshot([disciplineRow({ season, gameDate: `${season}-06-01` })]),
+      season,
+      sourceHash: hash(season),
+      rows:
+        known === hash(season) ? null : [disciplineRow({ season, gameDate: `${season}-06-01` })],
+    }));
+    const read = vi.fn(async ({ season }: { season: number }) => file.get(season));
+    const service = new BatterDisciplineService(
+      { snapshot },
+      {
+        store: {
+          read,
+          write: async ({ season }, artifact) => {
+            file.set(season, artifact);
+          },
+        },
+        sourceHash: async ({ season }) => hash(season),
+        reportError: vi.fn(),
+      },
+    );
+    try {
+      for (const scope of scopes) await service.prepare(scope, signal);
+      read.mockClear();
+      snapshot.mockClear();
+      for (const scope of scopes) {
+        const reply = await service.analyzePeriod(scope, "b1");
+        expect(reply).toMatchObject({
+          sourceHash: hash(scope.season),
+          coverage: { actualPitches: 1, locationPitches: 1, leagueLocationPitches: 0 },
+        });
+      }
+      expect(read).not.toHaveBeenCalled();
+      expect(snapshot).not.toHaveBeenCalled();
+    } finally {
+      await service.close();
+    }
+  });
   it("shares pending requests, reuses the season, invalidates on source changes and closes", async () => {
     let source = disciplineSnapshot(
       Array.from({ length: 12001 }, (_, i) => disciplineRow({ pitchId: `p${i}` })),

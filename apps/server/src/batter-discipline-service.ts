@@ -15,7 +15,10 @@ import { TypeCompiler } from "@sinclair/typebox/compiler";
 import type { DisciplineCacheScope, DisciplinePreparedWorkspace } from "@kbo/persistence";
 import { PitchAnalysisBusyError } from "./pitch-clustering-workers.js";
 import { sendWorkerRows } from "./worker-row-transport.js";
-import { disciplineCacheSourceHash } from "./batter-discipline-cache-header.js";
+import {
+  disciplineCacheHeaderLength,
+  disciplineCacheSourceHash,
+} from "./batter-discipline-cache-header.js";
 
 interface Repository {
   snapshot(
@@ -24,13 +27,19 @@ interface Repository {
     options?: AnalysisScopeOptions,
   ): Promise<DisciplineSnapshot>;
 }
-type AnalysisResult = DisciplineResponse | DisciplinePeriodInput;
+const preparedResultSchema = Type.Object(
+  { prepared: Type.Literal(true), sourceHash: DisciplineResponseSchema.properties.sourceHash },
+  { additionalProperties: false },
+);
+type PreparedResult = Static<typeof preparedResultSchema>;
+type AnalysisResult = DisciplineResponse | DisciplinePeriodInput | PreparedResult;
 
 interface Job {
   scope: DisciplineCacheScope;
   query: DisciplineQuery;
-  batterId: string;
-  mode: "full" | "period";
+  batterId: string | undefined;
+  mode: "full" | "period" | "prepare";
+  publish: boolean;
   resolve: (data: AnalysisResult) => void;
   reject: (error: unknown) => void;
 }
@@ -42,7 +51,14 @@ interface PreparedCache {
 }
 
 const replySchema = Type.Object(
-  { result: Type.Union([DisciplineResponseSchema, DisciplinePeriodInputSchema, Type.Null()]) },
+  {
+    result: Type.Union([
+      DisciplineResponseSchema,
+      DisciplinePeriodInputSchema,
+      preparedResultSchema,
+      Type.Null(),
+    ]),
+  },
   { additionalProperties: false },
 );
 const replyValidator = TypeCompiler.Compile(replySchema);
@@ -61,6 +77,9 @@ export class BatterDisciplineService {
   private readonly queue: Job[] = [];
   private readonly pending = new Map<string, Promise<DisciplineResponse>>();
   private readonly pendingPeriods = new Map<string, Promise<DisciplinePeriodInput>>();
+  private readonly pendingPreparations = new Map<string, Promise<PreparedResult>>();
+  private readonly preparedSources = new Map<string, string>();
+  private readonly periodSources = new Map<string, string>();
   private worker: Worker | undefined;
   private known: (DisciplineCacheScope & { hash: string }) | undefined;
   private current: Job | undefined;
@@ -88,12 +107,39 @@ export class BatterDisciplineService {
     );
   }
 
+  public async prepare(scope: DisciplineCacheScope, signal: AbortSignal): Promise<void> {
+    if (this.cache === undefined || this.closed) return;
+    const query = { season: scope.season, competition: scope.competition };
+    const key = canonicalStringify(query);
+    const hash = await this.cache.sourceHash(query);
+    signal.throwIfAborted();
+    if (this.preparedSources.get(key) === hash) return;
+    const artifact = await this.cache.store
+      .read(scope, disciplineCacheHeaderLength)
+      .catch((error: unknown) => {
+        this.cache?.reportError(error);
+        return undefined;
+      });
+    signal.throwIfAborted();
+    const publish = artifact === undefined || disciplineCacheSourceHash(artifact) !== hash;
+    const prepared = await this.enqueue(
+      query,
+      undefined,
+      "prepare",
+      this.pendingPreparations,
+      (data) => "prepared" in data,
+      publish,
+    );
+    this.preparedSources.set(key, prepared.sourceHash);
+  }
+
   private enqueue<Result extends AnalysisResult>(
     query: DisciplineQuery,
-    batterId: string,
+    batterId: string | undefined,
     mode: Job["mode"],
     pending: Map<string, Promise<Result>>,
     accepts: (data: AnalysisResult) => data is Result,
+    publish = false,
   ): Promise<Result> {
     const { season, competition } = resolveAnalysisScope({
       season: query.season,
@@ -102,7 +148,7 @@ export class BatterDisciplineService {
       ...(query.dateTo === undefined ? {} : { dateTo: query.dateTo }),
     });
     if (this.closed) return Promise.reject(new Error("Discipline analysis is closed"));
-    const key = canonicalStringify([query, batterId]);
+    const key = canonicalStringify([query, batterId ?? null]);
     const running = pending.get(key);
     if (running !== undefined) return running;
     if (this.queue.length >= 16)
@@ -110,17 +156,21 @@ export class BatterDisciplineService {
         new PitchAnalysisBusyError("선구안 분석 요청이 많습니다. 잠시 뒤 다시 시도해 주세요."),
       );
     const result = new Promise<Result>((resolve, reject) => {
-      this.queue.push({
+      const job: Job = {
         scope: { season, competition },
         query,
         batterId,
         mode,
+        publish,
         reject,
         resolve: (data) => {
           if (!accepts(data)) throw new Error("Discipline worker sent the wrong result type");
           resolve(data);
         },
-      });
+      };
+      const preparation = this.queue.findIndex((queued) => queued.mode === "prepare");
+      if (mode !== "prepare" && preparation !== -1) this.queue.splice(preparation, 0, job);
+      else this.queue.push(job);
       void this.pump();
     }).finally(() => pending.delete(key));
     pending.set(key, result);
@@ -133,29 +183,40 @@ export class BatterDisciplineService {
     if (job === undefined) return;
     this.current = job;
     try {
+      const residentPeriod = await this.readResidentPeriod(job);
       const { reply, sourceHash, preparedFromRows } =
-        (await this.readPrepared(job)) ?? (await this.readSource(job));
+        residentPeriod ?? (await this.readPrepared(job)) ?? (await this.readSource(job));
       if (this.closed) throw new Error("Discipline analysis is closed");
       const { result } = reply;
       if (
         result === null ||
-        result.query.season !== job.query.season ||
-        result.batterId !== job.batterId ||
         result.sourceHash !== sourceHash ||
-        canonicalStringify(result.query) !== canonicalStringify(job.query)
+        ("prepared" in result
+          ? job.mode !== "prepare"
+          : job.mode === "prepare" ||
+            result.batterId !== job.batterId ||
+            canonicalStringify(result.query) !== canonicalStringify(job.query))
       )
         throw new Error("Discipline worker response mismatch");
-      this.known = { ...job.scope, hash: sourceHash };
-      job.resolve(result);
-      if (preparedFromRows && this.cache !== undefined) {
+      if (residentPeriod === undefined) this.known = { ...job.scope, hash: sourceHash };
+      if (job.mode !== "full") {
+        const key = canonicalStringify(job.scope);
+        this.periodSources.delete(key);
+        this.periodSources.set(key, sourceHash);
+        const oldest = this.periodSources.keys().next().value;
+        if (this.periodSources.size > 2 && oldest !== undefined) this.periodSources.delete(oldest);
+      }
+      if (job.mode !== "prepare") job.resolve(result);
+      if ((preparedFromRows || job.publish) && this.cache !== undefined) {
         // Keep the prepared rows in this worker until its cache reply arrives.
-        this.cacheEncoding = this.prepareCache(job.scope, this.cache);
+        this.cacheEncoding = this.prepareCache(job.scope, this.cache, job.mode === "prepare");
         try {
           await this.cacheEncoding;
         } finally {
           this.cacheEncoding = undefined;
         }
       }
+      if (job.mode === "prepare") job.resolve(result);
     } catch (error: unknown) {
       await this.resetWorker();
       job.reject(error);
@@ -165,7 +226,24 @@ export class BatterDisciplineService {
     }
   }
 
-  private async prepareCache(scope: DisciplineCacheScope, cache: PreparedCache): Promise<void> {
+  private async readResidentPeriod(job: Job) {
+    if (job.mode !== "period" || this.cache === undefined) return undefined;
+    const knownHash = this.periodSources.get(canonicalStringify(job.scope));
+    if (knownHash === undefined) return undefined;
+    const sourceHash = await this.cache.sourceHash(job.query);
+    if (knownHash !== sourceHash) return undefined;
+    const reply = await this.run(
+      { season: job.scope.season, sourceHash, reference: null, rows: null },
+      job,
+    );
+    return reply.result === null ? undefined : { reply, sourceHash, preparedFromRows: false };
+  }
+
+  private async prepareCache(
+    scope: DisciplineCacheScope,
+    cache: PreparedCache,
+    durable: boolean,
+  ): Promise<void> {
     let reply;
     try {
       reply = await this.requestWorker(
@@ -174,12 +252,21 @@ export class BatterDisciplineService {
         "Discipline cache encoding exceeded 60 seconds",
       );
     } catch (error: unknown) {
+      if (durable) throw error;
       await this.resetWorker();
       cache.reportError(error);
       return;
     }
-    if (reply.cacheError !== undefined) cache.reportError(new Error(reply.cacheError));
+    if (reply.cacheError !== undefined) {
+      if (durable) throw new Error(reply.cacheError);
+      cache.reportError(new Error(reply.cacheError));
+    }
     if (reply.artifact !== undefined) {
+      if (durable) {
+        while (this.cacheWrite !== undefined) await this.cacheWrite;
+        await cache.store.write(scope, reply.artifact);
+        return;
+      }
       this.pendingCacheWrite = { scope, artifact: reply.artifact };
       this.startCacheWrite();
     }
@@ -281,12 +368,15 @@ export class BatterDisciplineService {
       (raw) => replyValidator.Check(raw),
       async (worker, isActive) => {
         const rows = snapshot.rows;
+        const options = {
+          query: job.query,
+          mode: job.mode,
+          ...(job.batterId === undefined ? {} : { batterId: job.batterId }),
+        };
         if (rows === null) {
           worker.postMessage({
             snapshot,
-            query: job.query,
-            batterId: job.batterId,
-            mode: job.mode,
+            ...options,
             append: false,
             complete: true,
             ...(artifact === undefined ? {} : { artifact }),
@@ -298,9 +388,7 @@ export class BatterDisciplineService {
           ({ rows, append, complete }) =>
             worker.postMessage({
               snapshot: { ...snapshot, rows },
-              query: job.query,
-              batterId: job.batterId,
-              mode: job.mode,
+              ...options,
               append,
               complete,
             }),
@@ -353,6 +441,7 @@ export class BatterDisciplineService {
 
   private async resetWorker(): Promise<void> {
     this.known = undefined;
+    this.periodSources.clear();
     const worker = this.worker;
     this.worker = undefined;
     if (worker !== undefined) await worker.terminate();
@@ -364,7 +453,7 @@ export class BatterDisciplineService {
     for (const job of this.queue.splice(0)) job.reject(error);
     this.current?.reject(error);
     if (this.cacheEncoding === undefined) this.cancel?.(error);
-    else await this.cacheEncoding;
+    else await this.cacheEncoding.catch(() => undefined);
     await this.resetWorker();
     while (this.cacheWrite !== undefined) await this.cacheWrite;
   }

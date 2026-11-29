@@ -6,21 +6,30 @@ import type {
 } from "@kbo/contracts";
 
 type CourseRow = Pick<DisciplineRow, "eligible" | "inZone" | "swing">;
+export interface DisciplineTally {
+  pitches: number;
+  swings: number;
+}
+export interface WeightedDisciplineSample<T> extends DisciplineTally {
+  sample: T;
+}
 const rate = (n: number, d: number): number | null => (d === 0 ? null : n / d);
 
-function courseRates(rows: readonly Pick<CourseRow, "inZone" | "swing">[]): DisciplineCourseRates {
+function courseRates(
+  rows: Iterable<WeightedDisciplineSample<Pick<CourseRow, "inZone">>>,
+): DisciplineCourseRates {
   let zonePitches = 0;
   let zoneSwings = 0;
   let outsidePitches = 0;
   let outsideSwings = 0;
-  for (const p of rows) {
-    if (p.inZone === null) continue;
-    if (p.inZone) {
-      zonePitches++;
-      zoneSwings += Number(p.swing);
+  for (const { sample, pitches, swings } of rows) {
+    if (sample.inZone === null) continue;
+    if (sample.inZone) {
+      zonePitches += pitches;
+      zoneSwings += swings;
     } else {
-      outsidePitches++;
-      outsideSwings += Number(p.swing);
+      outsidePitches += pitches;
+      outsideSwings += swings;
     }
   }
   const pitches = zonePitches + outsidePitches;
@@ -40,33 +49,38 @@ function courseRates(rows: readonly Pick<CourseRow, "inZone" | "swing">[]): Disc
 }
 
 export function conventionalCourseRates(rows: readonly CourseRow[]): DisciplineCourseRates {
-  return courseRates(rows.filter((p) => p.eligible));
+  return courseRates(rows.filter((p) => p.eligible).map(unitDisciplineSample));
+}
+
+export function unitDisciplineSample<T extends { swing: boolean }>(
+  sample: T,
+): WeightedDisciplineSample<T> {
+  return { sample, pitches: 1, swings: Number(sample.swing) };
 }
 
 export function compareDisciplineCourses(
   targetRows: readonly CourseRow[],
-  controlRows: readonly CourseRow[],
+  controlRows: readonly WeightedDisciplineSample<CourseRow>[],
   selected: readonly DisciplinePoint[],
-  controls: readonly DisciplinePoint[],
+  controls: readonly WeightedDisciplineSample<DisciplinePoint>[],
   stratum: (p: DisciplinePoint) => string,
   minControls: number,
 ): DisciplineCourseComparison {
   const target = selected.filter((p) => p.expectedInZone !== null);
-  const league = controls.filter((p) => p.expectedInZone !== null);
-  type Tally = { pitches: number; swings: number };
-  const course = new Map<string, Tally>();
-  const expectation = new Map<string, Tally>();
-  const add = (map: Map<string, Tally>, key: string, p: DisciplinePoint) => {
+  const league = controls.filter(({ sample }) => sample.expectedInZone !== null);
+  const course = new Map<string, DisciplineTally>();
+  const expectation = new Map<string, DisciplineTally>();
+  const add = (map: Map<string, DisciplineTally>, key: string, p: DisciplineTally) => {
     const count = map.get(key) ?? { pitches: 0, swings: 0 };
-    count.pitches++;
-    count.swings += Number(p.swing);
+    count.pitches += p.pitches;
+    count.swings += p.swings;
     map.set(key, count);
   };
   for (const p of league) {
-    if (p.inZone) continue;
-    const key = stratum(p);
+    if (p.sample.inZone) continue;
+    const key = stratum(p.sample);
     add(course, key, p);
-    add(expectation, JSON.stringify([key, p.expectedInZone]), p);
+    add(expectation, JSON.stringify([key, p.sample.expectedInZone]), p);
   }
   const keys = ["outside", "in-out", "out-out"] as const;
   const tallies = keys.map((key) => ({
@@ -100,9 +114,9 @@ export function compareDisciplineCourses(
   return {
     conventional: {
       batter: conventionalCourseRates(targetRows),
-      league: conventionalCourseRates(controlRows),
+      league: courseRates(controlRows),
     },
-    common: { batter: courseRates(target), league: courseRates(league) },
+    common: { batter: courseRates(target.map(unitDisciplineSample)), league: courseRates(league) },
     paired: tallies.map(({ courseExpected, expectationExpected, ...g }) => ({
       ...g,
       matchedSwingRate: rate(g.matchedSwings, g.matchedPitches),

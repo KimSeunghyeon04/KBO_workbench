@@ -1,11 +1,76 @@
 import { describe, expect, it } from "vitest";
-import { analyzeBatterDiscipline, disciplinePoint, prepareDisciplineSeason } from "@kbo/game-core";
+import {
+  analyzeBatterDiscipline,
+  disciplinePoint,
+  prepareDisciplineSeason,
+  summarizeDisciplinePeriod,
+} from "@kbo/game-core";
 import { DisciplineResponseSchema } from "@kbo/contracts";
 import { Value } from "@sinclair/typebox/value";
 import { disciplineRow, disciplineSnapshot } from "../helpers/batter-discipline.js";
 import { pitchFrom50Feet, pitchFrom55Feet } from "../helpers/pitch-trajectory.js";
 
 describe("batter swing decisions and fastball counterfactual", () => {
+  it("subtracts the batter before weighing control buckets and preserves target point order", () => {
+    const start = "2024-06-01";
+    const end = "2024-06-02";
+    const rows = [
+      disciplineRow({ pitchId: "z", gameDate: end, swing: true, pitchType: null }),
+      disciplineRow({ pitchId: "a", gameDate: start, pitchType: null }),
+      disciplineRow({ pitchId: "later", gameDate: "2024-07-01", pitchType: "커브" }),
+      ...Array.from({ length: 19 }, (_, i) =>
+        disciplineRow({
+          batterId: "other",
+          pitchId: `untagged-${i}`,
+          pitchType: null,
+          swing: i < 7,
+        }),
+      ),
+      ...Array.from({ length: 21 }, (_, i) =>
+        disciplineRow({
+          batterId: "other",
+          pitchId: `explicit-${i}`,
+          gameDate: end,
+          pitchType: "구종 미상",
+          swing: i < 5,
+        }),
+      ),
+      disciplineRow({
+        batterId: "other",
+        pitchId: "outside-period",
+        gameDate: "2024-07-01",
+        pitchType: null,
+        swing: true,
+      }),
+    ];
+    const prepared = prepareDisciplineSeason(disciplineSnapshot(rows));
+    const query = {
+      season: 2024,
+      dateFrom: start,
+      dateTo: end,
+      leaguePeriod: "target",
+      pitchType: "구종 미상",
+    } as const;
+    const period = analyzeBatterDiscipline(prepared, "b1", query);
+    expect(period.points.map(({ pitchId }) => pitchId)).toEqual(["z", "a"]);
+    expect(period.pitchTypes).toEqual(["구종 미상", "커브"]);
+    expect(period.summary[0]).toMatchObject({ pitches: 2, leaguePitches: 40, matchedPitches: 0 });
+    expect(period.courseComparison.conventional.league).toMatchObject({ pitches: 40, swings: 12 });
+    const season = analyzeBatterDiscipline(prepared, "b1", { ...query, leaguePeriod: "season" });
+    expect(season.summary[0]).toMatchObject({
+      leaguePitches: 41,
+      matchedPitches: 2,
+      leagueSwingRate: 8 / 20,
+    });
+    expect(summarizeDisciplinePeriod(prepared, "b1", query)).toMatchObject({
+      coverage: { actualPitches: 2, leagueLocationPitches: 40 },
+      mapSwings: 1,
+      mapWhiffs: 0,
+    });
+    const empty = analyzeBatterDiscipline(prepared, "missing", query);
+    expect(empty.summary[0]).toMatchObject({ pitches: 0, leaguePitches: 42 });
+    expect(empty.points).toEqual([]);
+  });
   it("filters the target period while retaining an explicit season or matching-period league cohort", () => {
     const rows = [
       disciplineRow({ pitchId: "target-june" }),

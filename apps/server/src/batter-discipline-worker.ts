@@ -13,9 +13,12 @@ import {
 } from "@kbo/contracts";
 import {
   analyzeBatterDiscipline,
-  summarizeDisciplinePeriod,
+  summarizePreparedDisciplinePeriod,
   prepareDisciplineSeason,
+  prepareDisciplineIndex,
+  prepareDisciplinePeriodSeason,
   type PreparedDisciplineSeason,
+  type PreparedDisciplinePeriodSeason,
 } from "@kbo/game-core";
 import { Type, type Static } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
@@ -131,18 +134,24 @@ function decodeDisciplineCache(
   return undefined;
 }
 
-const requestSchema = Type.Object(
-  {
-    snapshot: DisciplineSnapshotSchema,
-    query: DisciplineQuerySchema,
-    append: Type.Boolean(),
-    complete: Type.Boolean(),
-    mode: Type.Union([Type.Literal("full"), Type.Literal("period")]),
-    artifact: Type.Optional(Type.Uint8Array()),
-    ...DisciplineParamsSchema.properties,
-  },
-  { additionalProperties: false },
-);
+const requestFields = {
+  snapshot: DisciplineSnapshotSchema,
+  query: DisciplineQuerySchema,
+  append: Type.Boolean(),
+  complete: Type.Boolean(),
+  artifact: Type.Optional(Type.Uint8Array()),
+};
+const requestSchema = Type.Union([
+  Type.Object({ ...requestFields, mode: Type.Literal("prepare") }, strict),
+  Type.Object(
+    {
+      ...requestFields,
+      mode: Type.Union([Type.Literal("full"), Type.Literal("period")]),
+      ...DisciplineParamsSchema.properties,
+    },
+    strict,
+  ),
+]);
 const request = TypeCompiler.Compile(requestSchema);
 let cached:
   | {
@@ -151,6 +160,18 @@ let cached:
       points: PreparedDisciplineSeason["points"][number][];
     }
   | undefined;
+const periodSeasons = new Map<string, PreparedDisciplinePeriodSeason>();
+const periodKey = (snapshot: PreparedDisciplinePeriodSeason["snapshot"]) =>
+  `${snapshot.season}:${snapshot.sourceHash}`;
+
+function rememberPeriodSeason(season: PreparedDisciplinePeriodSeason) {
+  const key = periodKey(season.snapshot);
+  periodSeasons.delete(key);
+  periodSeasons.set(key, season);
+  const oldest = periodSeasons.keys().next().value;
+  if (periodSeasons.size > 2 && oldest !== undefined) periodSeasons.delete(oldest);
+}
+
 parentPort?.on("message", (raw: unknown) => {
   if (raw === "encode-cache") {
     try {
@@ -166,7 +187,21 @@ parentPort?.on("message", (raw: unknown) => {
   }
   // Restore in this worker so the HTTP thread never deserializes the season.
   if (!request.Check(raw)) throw new Error("Invalid discipline request");
-  const { snapshot, query, batterId, append, complete, mode, artifact } = raw;
+  const { snapshot, query, append, complete, mode, artifact } = raw;
+  const period = periodSeasons.get(periodKey(snapshot));
+  if (mode === "period" && snapshot.rows === null && artifact === undefined) {
+    if (period !== undefined) {
+      rememberPeriodSeason(period);
+      parentPort?.postMessage({
+        result: summarizePreparedDisciplinePeriod(period, raw.batterId, query),
+      });
+      return;
+    }
+    if (cached === undefined || periodKey(cached.snapshot) !== periodKey(snapshot)) {
+      parentPort?.postMessage({ result: null });
+      return;
+    }
+  }
   if (artifact !== undefined) {
     const prepared = decodeDisciplineCache(artifact, snapshot);
     if (prepared === undefined) {
@@ -194,10 +229,23 @@ parentPort?.on("message", (raw: unknown) => {
   )
     throw new Error("Discipline snapshot expired");
   if (complete) {
-    const result =
-      mode === "period"
-        ? summarizeDisciplinePeriod(cached, batterId, query)
-        : analyzeBatterDiscipline(cached, batterId, query);
+    if (mode === "prepare") {
+      prepareDisciplineIndex(cached);
+      rememberPeriodSeason(period ?? prepareDisciplinePeriodSeason(cached));
+      parentPort?.postMessage({
+        result: { prepared: true, sourceHash: cached.snapshot.sourceHash },
+      });
+      return;
+    }
+    if (mode === "period") {
+      const input = period ?? prepareDisciplinePeriodSeason(cached);
+      rememberPeriodSeason(input);
+      parentPort?.postMessage({
+        result: summarizePreparedDisciplinePeriod(input, raw.batterId, query),
+      });
+      return;
+    }
+    const result = analyzeBatterDiscipline(cached, raw.batterId, query);
     parentPort?.postMessage({ result });
   }
 });

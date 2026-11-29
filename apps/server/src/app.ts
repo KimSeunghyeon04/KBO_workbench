@@ -61,6 +61,9 @@ export function createApp(
     parkModels: context.runtime.workspace.parkEnvironment,
     qualityModels: context.runtime.workspace.pitchQuality,
     matchupModels: context.runtime.workspace.matchupModels,
+    ...(runtime.analysisPreparation === undefined
+      ? {}
+      : { preparation: runtime.analysisPreparation }),
   });
   app.register(recordCorrectionRoutes, context);
   if (runtime.analysisModelJobs !== undefined)

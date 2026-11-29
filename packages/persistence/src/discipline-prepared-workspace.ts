@@ -23,12 +23,29 @@ export class DisciplinePreparedWorkspace {
     private readonly assertWriter: () => Promise<void>,
   ) {}
 
-  public async read(scope: DisciplineCacheScope): Promise<Uint8Array | undefined> {
+  public async read(
+    scope: DisciplineCacheScope,
+    prefixLength?: number,
+  ): Promise<Uint8Array | undefined> {
+    if (
+      prefixLength !== undefined &&
+      (!Number.isSafeInteger(prefixLength) ||
+        prefixLength <= 0 ||
+        prefixLength > MAX_DISCIPLINE_CACHE_BYTES)
+    ) {
+      throw new Error("Invalid discipline cache prefix length");
+    }
     try {
       const file = await open(this.target(scope), "r");
       try {
         const metadata = await file.stat();
         if (!metadata.isFile() || metadata.size > MAX_DISCIPLINE_CACHE_BYTES) return undefined;
+        if (prefixLength !== undefined) {
+          if (metadata.size <= prefixLength) return undefined;
+          const prefix = Buffer.alloc(prefixLength);
+          const { bytesRead } = await file.read(prefix, 0, prefixLength, 0);
+          return bytesRead === prefixLength ? prefix : undefined;
+        }
         return await file.readFile();
       } finally {
         await file.close();

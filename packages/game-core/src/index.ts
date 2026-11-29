@@ -50,6 +50,10 @@ export const GAME_CORE_VERSION = "2";
 export {
   disciplinePoint,
   prepareDisciplineSeason,
+  prepareDisciplineIndex,
+  prepareDisciplinePeriodSeason,
+  summarizePreparedDisciplinePeriod,
+  type PreparedDisciplinePeriodSeason,
   analyzeBatterDiscipline,
   summarizeDisciplinePeriod,
   DISCIPLINE_MIN_CONTROLS,

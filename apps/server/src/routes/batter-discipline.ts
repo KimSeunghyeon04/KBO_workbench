@@ -29,6 +29,7 @@ type Options = Pick<RouteContext, "pool"> & {
   references: Pick<PitchReferenceWorkspace, "getOrCreate">;
   computeReference?: PitchAnalysisComputation["reference"];
   disciplinePrepared?: Pick<DisciplinePreparedWorkspace, "read" | "write">;
+  onPrepare?: (prepare: (season: number, signal: AbortSignal) => Promise<void>) => void;
 };
 export const batterDisciplineRoutes: FastifyPluginAsyncTypebox<Options> = async (app, context) => {
   const repository = new BatterDisciplineRepository(
@@ -45,6 +46,9 @@ export const batterDisciplineRoutes: FastifyPluginAsyncTypebox<Options> = async 
           sourceHash: (query) => repository.readSourceHash(query),
           reportError: (err) => app.log.warn({ err }, "Discipline prepared cache unavailable"),
         },
+  );
+  context.onPrepare?.((season, signal) =>
+    service.prepare({ season, competition: "regular" }, signal),
   );
   const periods = new BoundedReadCache<DisciplinePeriodInput>(16 * 1024 * 1024, 16, 300_000);
   const readPeriods = async (first: DisciplineQuery, second: DisciplineQuery, batterId: string) => {

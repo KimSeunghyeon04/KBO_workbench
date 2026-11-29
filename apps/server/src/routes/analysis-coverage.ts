@@ -22,6 +22,7 @@ type Options = {
   calibrations?: Pick<PitchCalibrationWorkspace, "getOrCreate">;
   summaries?: Pick<AnalysisCoverageWorkspace, "read" | "write">;
   calibrate: PitchAnalysisComputation["calibration"];
+  onPrepare?: (prepare: (season: number, signal: AbortSignal) => Promise<void>) => void;
 };
 export const analysisCoverageRoutes: FastifyPluginAsyncTypebox<Options> = async (app, options) => {
   const cache = new BoundedReadCache<CoverageSeason>(16 * 1024 * 1024, 16, 300_000);
@@ -37,6 +38,19 @@ export const analysisCoverageRoutes: FastifyPluginAsyncTypebox<Options> = async 
       repository.read(scope.season, { competition: scope.competition }, signal),
     (error) => app.log.error({ err: error }, "Coverage preparation failed"),
   );
+  options.onPrepare?.(async (season, signal) => {
+    const inspection = await repository.inspect(season, { competition: "regular" });
+    signal.throwIfAborted();
+    if (inspection.response !== null) return;
+    const prepared = await jobs.prepareInBackground(inspection);
+    signal.throwIfAborted();
+    if (
+      !prepared ||
+      (await repository.inspect(season, { competition: "regular" })).response === null
+    ) {
+      throw new Error("Coverage summary was not prepared for the current season source");
+    }
+  });
   app.addHook("onClose", async () => {
     await jobs.close();
     cache.clear();
