@@ -124,6 +124,13 @@ export function changePlayerAnalysisTarget(
       next.delete("compareTo");
     }
   }
+  if (
+    path === "/analysis/batter-profile" &&
+    key === "batter" &&
+    value !== (params.get("batter") ?? currentPlayers.batter)
+  ) {
+    next.delete("stance");
+  }
   return next;
 }
 

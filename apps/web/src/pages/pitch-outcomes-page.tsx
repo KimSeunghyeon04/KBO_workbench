@@ -19,6 +19,7 @@ import {
 import { useAnalysisScope } from "../analysis/use-analysis-scope";
 import { AnalysisEmptyState } from "../analysis/analysis-empty-state";
 import { TerminalBattingPanel } from "../analysis/terminal-batting-panel";
+import { BatterCourseOverview } from "../analysis/batter-course-overview";
 import { PitchOutcomeBreakdown } from "../analysis/pitch-rate-table";
 import { WorkspaceTabs } from "../components/workspace-tabs";
 import { PitchLocationMap } from "../analysis/pitch-location-panel";
@@ -48,8 +49,12 @@ import "../styles/pitch-location-comparison.css";
 
 function catalogPlayers(catalog: PitchAnalysisCatalog | DisciplineCatalog) {
   return "pitchers" in catalog
-    ? catalog.pitchers.map((p) => ({ id: p.pitcherId, name: p.name }))
-    : catalog.batters.map((p) => ({ id: p.batterId, name: p.name }));
+    ? catalog.pitchers.map((p) => ({ id: p.pitcherId, name: p.name, switchHitter: false }))
+    : catalog.batters.map((p) => ({
+        id: p.batterId,
+        name: p.name,
+        switchHitter: p.switchHitter === true,
+      }));
 }
 
 const outcomeTabsId = "pitch-outcomes";
@@ -152,6 +157,19 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
     queryKey: ["pitch-outcomes", role, id, candidate],
     meta: analysisQueryMeta(candidate),
     enabled: canAnalyze && isOutcomeTab,
+    placeholderData: (previous) =>
+      role === "batter" &&
+      activeTab === "overview" &&
+      previous &&
+      "batterId" in previous &&
+      previous.batterId === id &&
+      previous.query.season === candidate.season &&
+      previous.query.competition === candidate.competition &&
+      previous.query.dateFrom === candidate.dateFrom &&
+      previous.query.dateTo === candidate.dateTo &&
+      previous.query.pitcherHand === candidate.pitcherHand
+        ? previous
+        : undefined,
     subscribed: isOutcomeTab,
     queryFn: ({ signal }) =>
       role === "pitcher"
@@ -182,7 +200,8 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
     : isOutcomeTab
       ? [analysis, catalog]
       : [catalog];
-  const data = analysis.data;
+  const data = analysis.isPlaceholderData ? undefined : analysis.data;
+  const isBatterOverview = role === "batter" && activeTab === "overview";
   const conditions = [
     ...(!isFlowTab && params.has("balls") ? [`${params.get("balls")}볼`] : []),
     ...(!isFlowTab && params.has("strikes") ? [`${params.get("strikes")}스트라이크`] : []),
@@ -250,27 +269,31 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
                       ))}
                     </select>
                   </label>
-                  <label>
-                    구종
-                    <input
-                      value={params.get("pitchType") ?? ""}
-                      onChange={(e) => change("pitchType", e.target.value)}
-                      placeholder={params.has("pitchType") ? "구종 미상" : "전체"}
-                    />
-                  </label>
-                  <label>
-                    타석 좌우
-                    <select
-                      value={params.get("stance") ?? ""}
-                      onChange={(e) => change("stance", e.target.value)}
-                    >
-                      <option value="">전체</option>
-                      {["L", "R", "S"].map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {role === "batter" && (
+                  {!isBatterOverview && (
+                    <label>
+                      구종
+                      <input
+                        value={params.get("pitchType") ?? ""}
+                        onChange={(e) => change("pitchType", e.target.value)}
+                        placeholder={params.has("pitchType") ? "구종 미상" : "전체"}
+                      />
+                    </label>
+                  )}
+                  {!isBatterOverview && (
+                    <label>
+                      타석 좌우
+                      <select
+                        value={params.get("stance") ?? ""}
+                        onChange={(e) => change("stance", e.target.value)}
+                      >
+                        <option value="">전체</option>
+                        {["L", "R", "S"].map((v) => (
+                          <option key={v}>{v}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {role === "batter" && !isBatterOverview && (
                     <label>
                       상대 투수
                       <select
@@ -310,7 +333,22 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
           />
         </div>
         {!isFlowTab && !isTerminalTab && (
-          <PitchOutcomeQuickFilters params={params} onChange={setParams} />
+          <PitchOutcomeQuickFilters
+            params={params}
+            onChange={setParams}
+            {...(isBatterOverview
+              ? {
+                  batterCourse: {
+                    pitchTypes:
+                      analysis.data && "course" in analysis.data
+                        ? analysis.data.course.pitchTypes
+                        : [],
+                    switchHitter:
+                      players?.find((player) => player.id === id)?.switchHitter === true,
+                  },
+                }
+              : {})}
+          />
         )}
         {isTerminalTab && (
           <label className="outcome-terminal-filter">
@@ -347,7 +385,27 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
             hidden={activeTab !== tab.id}
             tabIndex={0}
           >
-            {activeTab === tab.id && tab.id === "overview" && data && (
+            {activeTab === tab.id && tab.id === "overview" && data && "batterId" in data && (
+              <>
+                <BatterCourseOverview
+                  key={JSON.stringify([id, candidate, data.sourceHash])}
+                  data={data}
+                  params={params}
+                  onChange={(next) => setParams(next, { preventScrollReset: true })}
+                  selectedCell={selectedCell}
+                  onSelectCell={selectCell}
+                />
+                <details className="analysis-evidence batter-course-breakdown">
+                  <summary>구종·카운트별 반응 표</summary>
+                  <PitchOutcomeBreakdown
+                    data={data}
+                    onSelectType={selectPitchType}
+                    selectedType={selectedType === "" ? "unknown" : selectedType}
+                  />
+                </details>
+              </>
+            )}
+            {activeTab === tab.id && tab.id === "overview" && data && "pitcherId" in data && (
               <>
                 <dl className="outcome-metrics" aria-label="핵심 투구 지표">
                   <div>

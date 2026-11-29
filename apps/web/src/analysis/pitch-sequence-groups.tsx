@@ -11,10 +11,9 @@ export function PitchSequenceGroups({
   labelFor: (key: string) => string;
   onSelect: (key: string | null) => void;
 }) {
-  const ranked = [...groups].sort(
-    (a, b) => b.pairs - a.pairs || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
+  const ranked = [...groups].sort((a, b) => b.pairs - a.pairs);
   const maximum = ranked[0]?.pairs ?? 0;
+  const shown = new Set(ranked.slice(0, 6).map(({ key }) => key));
   return (
     <section className="panel sequence-groups" aria-label="구종 조합 선택">
       <div className="sequence-group-header">
@@ -26,7 +25,7 @@ export function PitchSequenceGroups({
           비교할 조합
           <select value={group ?? ""} onChange={(event) => onSelect(event.target.value || null)}>
             <option value="">전체 조합</option>
-            {ranked.map((row) => (
+            {groups.map((row) => (
               <option key={row.key} value={row.key}>
                 {labelFor(row.key)} · {row.pairs}쌍
               </option>
@@ -41,15 +40,21 @@ export function PitchSequenceGroups({
         · 막대는 공통 0 기준의 연속 투구 쌍 수입니다.
       </p>
       <div className="sequence-frequency">
-        {ranked.slice(0, 6).map((row) => (
-          <button key={row.key} aria-pressed={group === row.key} onClick={() => onSelect(row.key)}>
-            <span>{labelFor(row.key)}</span>
-            <span className="sequence-frequency-track" aria-hidden="true">
-              <span style={{ width: `${maximum === 0 ? 0 : (row.pairs / maximum) * 100}%` }} />
-            </span>
-            <strong>{row.pairs.toLocaleString()}쌍</strong>
-          </button>
-        ))}
+        {groups
+          .filter(({ key }) => shown.has(key))
+          .map((row) => (
+            <button
+              key={row.key}
+              aria-pressed={group === row.key}
+              onClick={() => onSelect(row.key)}
+            >
+              <span>{labelFor(row.key)}</span>
+              <span className="sequence-frequency-track" aria-hidden="true">
+                <span style={{ width: `${maximum === 0 ? 0 : (row.pairs / maximum) * 100}%` }} />
+              </span>
+              <strong>{row.pairs.toLocaleString()}쌍</strong>
+            </button>
+          ))}
       </div>
     </section>
   );

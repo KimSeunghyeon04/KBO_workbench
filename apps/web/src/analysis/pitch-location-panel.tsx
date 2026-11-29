@@ -124,75 +124,85 @@ export function PitchLocationMap({
           </p>
         </aside>
       </div>
-      <details className="analysis-evidence">
-        <summary>투구 기록 보기 · {selected.length.toLocaleString()}구</summary>
-        <div className="table-scroll" tabIndex={0}>
-          <table aria-label="코스 투구 근거">
-            <thead>
-              <tr>
-                {["날짜", "구종", "카운트", "km/h", "x / z cm", "결과", "기록", "투구 ID"].map(
-                  (s) => (
-                    <th scope="col" key={s}>
-                      {s}
-                    </th>
-                  ),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {selected.slice(page * 20, page * 20 + 20).map((p) => (
-                <tr key={JSON.stringify([p.gameId, p.revision, p.pitchId])}>
-                  <td>{p.gameDate}</td>
-                  <td>{p.pitchType ?? "미상"}</td>
-                  <td>
-                    {p.balls}-{p.strikes}
-                  </td>
-                  <td>{p.speedKph?.toFixed(1) ?? "—"}</td>
-                  <td>
-                    {p.xCm.toFixed(1)} / {p.zCm.toFixed(1)}
-                  </td>
-                  <td>{p.whiff ? "헛스윙" : p.swing ? "컨택" : "지켜봄"}</td>
-                  <td>
-                    <AnalysisEvidenceLink
-                      to={replayEvidenceUrl(p.gameId, p.revision, { kind: "event", id: p.pitchId })}
-                    >
-                      투구 장면 r{p.revision}
-                    </AnalysisEvidenceLink>
-                  </td>
-                  <td>
-                    <details className="outcome-pitch-id">
-                      <summary>ID</summary>
-                      <code>{p.pitchId}</code>
-                    </details>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {selected.length === 0 && (
-          <p className="analysis-caption">이 코스에 해당하는 투구가 없습니다.</p>
-        )}
-        <div className="analysis-pagination">
-          <button
-            className="analysis-button"
-            disabled={page === 0}
-            onClick={() => setPage(page - 1)}
-          >
-            이전
-          </button>
-          <span>
-            {page + 1} / {Math.max(1, Math.ceil(selected.length / 20))}
-          </span>
-          <button
-            className="analysis-button"
-            disabled={(page + 1) * 20 >= selected.length}
-            onClick={() => setPage(page + 1)}
-          >
-            다음
-          </button>
-        </div>
-      </details>
+      <PitchLocationEvidence points={selected} page={page} onPage={setPage} />
     </section>
+  );
+}
+
+export function PitchLocationEvidence({
+  points: selected,
+  page,
+  onPage: setPage,
+}: {
+  points: readonly PitchLocationPoint[];
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  return (
+    <details className="analysis-evidence">
+      <summary>투구 기록 보기 · {selected.length.toLocaleString()}구</summary>
+      <div className="table-scroll" tabIndex={0}>
+        <table aria-label="코스 투구 근거">
+          <thead>
+            <tr>
+              {["날짜", "구종", "카운트", "km/h", "x / z cm", "결과", "기록", "투구 ID"].map(
+                (s) => (
+                  <th scope="col" key={s}>
+                    {s}
+                  </th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {selected.slice(page * 20, page * 20 + 20).map((p) => (
+              <tr key={JSON.stringify([p.gameId, p.revision, p.pitchId])}>
+                <td>{p.gameDate}</td>
+                <td>{p.pitchType ?? "미상"}</td>
+                <td>
+                  {p.balls}-{p.strikes}
+                </td>
+                <td>{p.speedKph?.toFixed(1) ?? "—"}</td>
+                <td>
+                  {p.xCm.toFixed(1)} / {p.zCm.toFixed(1)}
+                </td>
+                <td>{p.whiff ? "헛스윙" : p.swing ? "컨택" : "지켜봄"}</td>
+                <td>
+                  <AnalysisEvidenceLink
+                    to={replayEvidenceUrl(p.gameId, p.revision, { kind: "event", id: p.pitchId })}
+                  >
+                    투구 장면 r{p.revision}
+                  </AnalysisEvidenceLink>
+                </td>
+                <td>
+                  <details className="outcome-pitch-id">
+                    <summary>ID</summary>
+                    <code>{p.pitchId}</code>
+                  </details>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {selected.length === 0 && (
+        <p className="analysis-caption">이 코스에 해당하는 투구가 없습니다.</p>
+      )}
+      <div className="analysis-pagination">
+        <button className="analysis-button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+          이전
+        </button>
+        <span>
+          {page + 1} / {Math.max(1, Math.ceil(selected.length / 20))}
+        </span>
+        <button
+          className="analysis-button"
+          disabled={(page + 1) * 20 >= selected.length}
+          onClick={() => setPage(page + 1)}
+        >
+          다음
+        </button>
+      </div>
+    </details>
   );
 }

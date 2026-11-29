@@ -1,4 +1,5 @@
 import { analysisQueryMeta } from "./analysis-query-meta";
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { AnalysisEvidenceLink } from "./analysis-evidence-link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -43,6 +44,7 @@ export function MatchupModelPanel({ query }: { query: MatchupQuery }) {
   );
 }
 function MatchupModelResult({ data }: { data: MatchupModelResponse }) {
+  const order = useLeaguePitchOrder();
   const [page, setPage] = useState(0),
     [groupPage, setGroupPage] = useState(0),
     similar = data.similarity;
@@ -171,23 +173,26 @@ function MatchupModelResult({ data }: { data: MatchupModelResponse }) {
             </tr>
           </thead>
           <tbody>
-            {data.groups.slice(groupPage * 25, groupPage * 25 + 25).map((g) => (
-              <tr key={JSON.stringify([g.pitchType, g.stance, g.location])}>
-                <th>{g.pitchType}</th>
-                <td>{g.stance}</td>
-                <td>
-                  {g.location
-                    .split("/")
-                    .map((v) => locationLabels[v] ?? v)
-                    .join(" / ")}
-                </td>
-                <td>{g.pitches}</td>
-                <td>{percent(g.swing)}</td>
-                <td>{percent(g.whiff)}</td>
-                <td>{percent(g.calledStrike)}</td>
-                <td>{percent(g.whiffPerPitch)}</td>
-              </tr>
-            ))}
+            {order
+              .sort(data.groups, (group) => group.pitchType)
+              .slice(groupPage * 25, groupPage * 25 + 25)
+              .map((g) => (
+                <tr key={JSON.stringify([g.pitchType, g.stance, g.location])}>
+                  <th>{g.pitchType}</th>
+                  <td>{g.stance}</td>
+                  <td>
+                    {g.location
+                      .split("/")
+                      .map((v) => locationLabels[v] ?? v)
+                      .join(" / ")}
+                  </td>
+                  <td>{g.pitches}</td>
+                  <td>{percent(g.swing)}</td>
+                  <td>{percent(g.whiff)}</td>
+                  <td>{percent(g.calledStrike)}</td>
+                  <td>{percent(g.whiffPerPitch)}</td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>

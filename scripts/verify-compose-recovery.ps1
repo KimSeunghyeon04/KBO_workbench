@@ -1363,7 +1363,7 @@ try {
     ["http://localhost/analysis/statistics?season=2024&competition=unknown", "table"],
     ["http://localhost/analysis/statistics?season=2024&competition=unknown&kind=pitching", "table"],
     ["http://localhost/analysis/pitch-location?season=2024&competition=unknown", "table:visible"],
-    ["http://localhost/analysis/batter-profile?season=2024&competition=unknown", "table:visible"],
+    ["http://localhost/analysis/batter-profile?season=2024&competition=unknown", ".batter-course-figure .outcome-zone-grid"],
     ["http://localhost/analysis/pitcher-changes?season=2024&competition=unknown", ".pitch-change-summary"],
     ["http://localhost/analysis/pitch-sequences?season=2024&competition=unknown", ".sequence-groups"],
     ["http://localhost/analysis/pitcher-workload?season=2024&competition=unknown", ".workload-timeline"],
@@ -1372,6 +1372,51 @@ try {
   ]) {
     await page.goto(url, {waitUntil:"networkidle"});
     await page.locator(selector).first().waitFor();
+    if (url.includes("/analysis/batter-profile")) {
+      const quickFilters = page.locator(".batter-course-filters");
+      const opponent = quickFilters.locator(".outcome-filter-presets").first();
+      if (await opponent.getByRole("button").count() !== 3 ||
+          await opponent.getByRole("button", { name: "\uc804\uccb4 \uc0c1\ub300", exact: true }).getAttribute("aria-pressed") !== "true" ||
+          await quickFilters.getByRole("group", { name: "\ud0c0\uc11d \ubc14\ub85c \uc120\ud0dd" }).count() !== 0) {
+        throw new Error("The batter course should lead with the opponent filter and hide stance for this batter.");
+      }
+      const handRequest = page.waitForResponse((response) => {
+        const target = new URL(response.url());
+        return target.pathname.startsWith("/api/v2/analysis/batter-profile/") && target.searchParams.get("pitcherHand") === "L";
+      });
+      await opponent.getByRole("button", { name: "\uc88c\uc644 \uc0c1\ub300", exact: true }).press("Enter");
+      const leftResponse = await handRequest;
+      if (!leftResponse.ok() || (await leftResponse.json()).query.pitcherHand !== "L") {
+        throw new Error("Selecting a left-handed opponent must filter the batter course response.");
+      }
+      await opponent.getByRole("button", { name: "\uc804\uccb4 \uc0c1\ub300", exact: true }).click();
+      await page.locator(selector).first().waitFor();
+      const usageResponse = await page.request.get("http://web/api/v2/analysis/league-pitch-usage?season=2024&competition=unknown");
+      if (!usageResponse.ok()) throw new Error(`League pitch usage returned ${usageResponse.status()}.`);
+      const { types } = await usageResponse.json();
+      if (types.length < 2 || types.some(({ pitches }, index) => index > 0 && pitches > types[index - 1].pitches)) {
+        throw new Error("Expected league pitch totals in descending order.");
+      }
+      const ranks = new Map(types.map(({ pitchType }, index) => [pitchType, index]));
+      const pitchOptions = await page.locator(".batter-course-pitch-select option").allTextContents();
+      const displayedRanks = pitchOptions.filter((label) => ranks.has(label)).map((label) => ranks.get(label));
+      if (displayedRanks.length < 2 || displayedRanks.some((rank, index) => index > 0 && rank <= displayedRanks[index - 1])) {
+        throw new Error(`Batter course filter does not follow league pitch order (${pitchOptions.join(", ")}).`);
+      }
+      console.log(JSON.stringify({ leaguePitchOrder: "ok", displayedTypes: displayedRanks.length }));
+      const map = page.locator(".batter-course-figure .outcome-zone-grid");
+      const cells = map.getByRole("button");
+      if (await cells.count() !== 25) throw new Error("Batter course must include all 25 location cells.");
+      const summary = page.locator(".batter-course-summary");
+      const before = await summary.innerText();
+      await page.locator(".batter-course-heading").getByRole("button", { name: "BABIP", exact: true }).click();
+      await map.getByRole("button", { name: /BABIP/ }).first().waitFor();
+      if (await summary.innerText() !== before) throw new Error("Batter course map metric changed the summary.");
+      await page.locator(".batter-density-plot canvas").waitFor();
+      await page.locator(".batter-course-breakdown > summary").click();
+      await page.locator(".batter-course-breakdown table:visible").waitFor();
+      await page.locator(".batter-course-breakdown > summary").click();
+    }
     if (url.includes("/analysis/statistics")) {
       if (await page.locator("table thead th").count() !== 10) throw new Error("Statistics summary columns are missing.");
       await page.locator(".statistics-detail-toggle input").check();

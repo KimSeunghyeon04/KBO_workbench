@@ -139,6 +139,7 @@ export {
   type PitchOutcomeCohort,
   type PitchOutcomeSnapshot,
 } from "./pitch-outcomes.js";
+export { readLeaguePitchUsage } from "./league-pitch-usage.js";
 export { PitcherChangesRepository } from "./pitcher-changes-repository.js";
 export { PitchSequenceRepository } from "./pitch-sequence-repository.js";
 export { PitchReleaseRepository } from "./pitch-release-repository.js";

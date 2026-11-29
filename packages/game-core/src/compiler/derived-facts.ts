@@ -1,6 +1,6 @@
 import type { Side, StagingRelayEvent } from "@kbo/contracts";
 
-import { isActualPitch } from "../rules.js";
+import { isActualPitch, isFoulPitchCall } from "../rules.js";
 import type {
   BaserunnerLine,
   CompiledPitchFact,
@@ -48,13 +48,11 @@ export function compilePitchFacts(
     if (frame === undefined) return [];
     const context = plateContext.get(eventId);
     const actual = isActualPitch(event.payload.call);
-    const swing = ["swinging_strike", "foul", "foul_bunt", "foul_tip", "in_play"].includes(
-      event.payload.call,
-    );
     const whiff = event.payload.call === "swinging_strike";
     const calledStrike = event.payload.call === "called_strike";
-    const foul = ["foul", "foul_bunt", "foul_tip"].includes(event.payload.call);
+    const foul = isFoulPitchCall(event.payload.call);
     const inPlay = event.payload.call === "in_play";
+    const swing = whiff || foul || inPlay;
     const strike = calledStrike || swing;
     const beforePlateAppearance = frame.before.activePlateAppearance;
     return [

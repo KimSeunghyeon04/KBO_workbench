@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "../analysis/league-pitch-order";
 import { analysisQueryMeta } from "../analysis/analysis-query-meta";
 import { useAnalysisSeason } from "../analysis/analysis-seasons";
 import { AnalysisScopeFields, analysisScopeSummary } from "../analysis/analysis-scope-fields";
@@ -32,6 +33,7 @@ import "../styles/batter-discipline.css";
 const identity = (p: DisciplinePoint) => JSON.stringify([p.gameId, p.revision, p.pitchId]);
 export function BatterDisciplinePage() {
   const [params, setParams] = useSearchParams();
+  const order = useLeaguePitchOrder();
   const season = useAnalysisSeason(params.get("season"));
   const scope = scopeFromParams(season, params);
   const candidate = {
@@ -220,14 +222,19 @@ export function BatterDisciplinePage() {
             onChange={(e) => change("pitchType", e.target.value)}
           >
             <option value="">전체 구종</option>
-            {[
-              ...new Set([
-                ...(data?.pitchTypes ?? []),
-                ...(params.has("pitchType") ? [params.get("pitchType") ?? ""] : []),
-              ]),
-            ].map((t) => (
-              <option key={t}>{t}</option>
-            ))}
+            {order
+              .sort(
+                [
+                  ...new Set([
+                    ...(data?.pitchTypes ?? []),
+                    ...(params.has("pitchType") ? [params.get("pitchType") ?? ""] : []),
+                  ]),
+                ],
+                (type) => type,
+              )
+              .map((t) => (
+                <option key={t}>{t}</option>
+              ))}
           </select>
         </label>
       </AnalysisFilterBar>

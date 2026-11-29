@@ -30,6 +30,7 @@ import { parkEnvironmentRoutes } from "./park-environment.js";
 import { pitchLocationRoutes } from "./pitch-location.js";
 import { pitchAnglesRoutes } from "./pitch-angles.js";
 import { pitchReleaseRoutes } from "./pitch-release.js";
+import { leaguePitchUsageRoutes } from "./league-pitch-usage.js";
 import type { AnalysisPreparationManager } from "../jobs/analysis-preparation-manager.js";
 
 type Options = Pick<RouteContext, "pool"> & {
@@ -87,6 +88,7 @@ export const analysisRoutes: FastifyPluginAsyncTypebox<Options> = async (app, co
     ...(context.careerRoot === undefined ? {} : { careerRoot: context.careerRoot }),
   });
   await app.register(pitchLocationRoutes, { pool: context.pool, outcomeSamples });
+  await app.register(leaguePitchUsageRoutes, { pool: context.pool });
   await app.register(pitchAnglesRoutes, { pool: context.pool, computation: workers });
   await app.register(pitchReleaseRoutes, { pool: context.pool, computation: workers });
   await app.register(runValueRoutes, { pool: context.pool, models: context.runModels });

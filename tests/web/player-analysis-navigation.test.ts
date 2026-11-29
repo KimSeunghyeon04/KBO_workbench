@@ -308,6 +308,20 @@ it("retains the batter as the primary player when entering and leaving a matchup
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("keeps the opponent filter and clears the previous batter's stance when changing batters", async () => {
+  show("/analysis/batter-profile?season=2025&batter=b1&pitcherHand=L&stance=R");
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("searchbox", { name: "선수 검색" }), "다른 타자");
+  await user.click(screen.getByRole("button", { name: /다른 타자/ }));
+  const { searchParams } = new URL(
+    screen.getByLabelText("현재 주소").textContent ?? "",
+    "http://localhost",
+  );
+  expect(searchParams.get("batter")).toBe("b2");
+  expect(searchParams.get("pitcherHand")).toBe("L");
+  expect(searchParams.has("stance")).toBe(false);
+});
+
 it.each([
   ["pitcher", "p2", "/analysis/pitch-location"],
   ["batter", "b1", "/analysis/batter-profile"],

@@ -24,12 +24,47 @@ export const TerminalBattingGroupSchema = Type.Object(
   },
   strict,
 );
+const BatterCourseGroupSchema = Type.Object(
+  {
+    ab: count,
+    hits: count,
+    totalBases: count,
+    extraBases: count,
+    doubles: count,
+    triples: count,
+    homeRuns: count,
+    babipHits: count,
+    babipBalls: count,
+    avg: nullable,
+    babip: nullable,
+    slg: nullable,
+    iso: nullable,
+    homeRunRate: nullable,
+    fouls: count,
+    foulRate: nullable,
+    contacts: count,
+    contactRate: nullable,
+  },
+  strict,
+);
 export const BatterProfileResponseSchema = Type.Object(
   {
     ...Type.Omit(PitchLocationResponseSchema, ["pitcherId", "arsenal"]).properties,
     query: BatterProfileQuerySchema,
     batterId: Type.String({ minLength: 1 }),
     bySpeed: Type.Array(PitchRateGroupSchema),
+    course: Type.Object(
+      {
+        pitchTypes: Type.Array(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
+        total: BatterCourseGroupSchema,
+        cells: Type.Array(BatterCourseGroupSchema, { minItems: 25, maxItems: 25 }),
+        zoneContacts: count,
+        outsideContacts: count,
+        zoneContactRate: nullable,
+        outsideContactRate: nullable,
+      },
+      strict,
+    ),
     plateAppearances: Type.Object(
       {
         total: TerminalBattingGroupSchema,

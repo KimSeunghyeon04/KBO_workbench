@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { analysisQueryMeta } from "./analysis-query-meta";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -47,6 +48,7 @@ export function PitchQualityPanel({
   );
 }
 function QualityResult({ data }: { data: PitchQualityResponse }) {
+  const order = useLeaguePitchOrder();
   const evaluated = data.trainedThrough !== null;
   const validationSeasons =
     data.trainedThrough === null ? [] : modelValidationSeasons(data.trainedThrough);
@@ -98,21 +100,23 @@ function QualityResult({ data }: { data: PitchQualityResponse }) {
             </tr>
           </thead>
           <tbody>
-            {data.groups.flatMap((g) =>
-              (Object.keys(labels) as (keyof typeof labels)[]).map((key) => {
-                const r = g[key];
-                return (
-                  <tr key={`${g.pitchType ?? "unknown"}-${key}`}>
-                    <th>{g.pitchType ?? "구종 미상"}</th>
-                    <td>{labels[key]}</td>
-                    <td>{r.samples}</td>
-                    <td>{percentage(r.observed)}</td>
-                    <td>{percentage(r.expected)}</td>
-                    <td>{r.difference === null ? "—" : (100 * r.difference).toFixed(1)}</td>
-                  </tr>
-                );
-              }),
-            )}
+            {order
+              .sort(data.groups, (group) => group.pitchType)
+              .flatMap((g) =>
+                (Object.keys(labels) as (keyof typeof labels)[]).map((key) => {
+                  const r = g[key];
+                  return (
+                    <tr key={`${g.pitchType ?? "unknown"}-${key}`}>
+                      <th>{g.pitchType ?? "구종 미상"}</th>
+                      <td>{labels[key]}</td>
+                      <td>{r.samples}</td>
+                      <td>{percentage(r.observed)}</td>
+                      <td>{percentage(r.expected)}</td>
+                      <td>{r.difference === null ? "—" : (100 * r.difference).toFixed(1)}</td>
+                    </tr>
+                  );
+                }),
+              )}
           </tbody>
         </table>
       </div>

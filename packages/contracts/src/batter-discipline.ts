@@ -25,7 +25,12 @@ export const DisciplineCatalogSchema = Type.Object(
   {
     season: Type.Integer(),
     scope: AnalysisScopeSchema,
-    batters: Type.Array(Type.Object({ batterId: id, name: id, pitches: count }, strict)),
+    batters: Type.Array(
+      Type.Object(
+        { batterId: id, name: id, pitches: count, switchHitter: Type.Optional(Type.Boolean()) },
+        strict,
+      ),
+    ),
   },
   strict,
 );

@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "../analysis/league-pitch-order";
 import { analysisQueryMeta } from "../analysis/analysis-query-meta";
 import { PitcherScopeFields } from "../analysis/pitcher-scope-fields";
 import { PlayerPeriodComparison } from "../analysis/player-period-comparison";
@@ -19,6 +20,7 @@ import {
 import "../styles/pitch-analysis.css";
 const n = (v: number | null) => v?.toFixed(2) ?? "—";
 export function PitcherChangesPage() {
+  const order = useLeaguePitchOrder();
   const { params, selected, season, scope, change } = useAnalysisScope({
     throughSeasonEnd: true,
   });
@@ -139,28 +141,30 @@ export function PitcherChangesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.changes.flatMap((g) =>
-                    g.metrics.map((m) => (
-                      <tr key={`${g.pitchType}-${m.metric}`}>
-                        <th>{g.pitchType ?? "미상"}</th>
-                        <td>{pitchChangeMetrics[m.metric].label}</td>
-                        <td>{formatPitchChange(m.metric, m.recent)}</td>
-                        <td>{formatPitchChange(m.metric, m.previous)}</td>
-                        <td>{formatPitchChange(m.metric, m.difference, true)}</td>
-                        <td>{pitchChangeInterval(m)}</td>
-                        <td>
-                          {m.recentCount}/{m.previousCount}
-                        </td>
-                        <td>
-                          {m.recentGames}/{m.previousGames}
-                        </td>
-                        <td>
-                          {formatPitchChange(m.metric, m.recentGameMean)}/
-                          {formatPitchChange(m.metric, m.previousGameMean)}
-                        </td>
-                      </tr>
-                    )),
-                  )}
+                  {order
+                    .sort(data.changes, (group) => group.pitchType)
+                    .flatMap((g) =>
+                      g.metrics.map((m) => (
+                        <tr key={`${g.pitchType}-${m.metric}`}>
+                          <th>{g.pitchType ?? "미상"}</th>
+                          <td>{pitchChangeMetrics[m.metric].label}</td>
+                          <td>{formatPitchChange(m.metric, m.recent)}</td>
+                          <td>{formatPitchChange(m.metric, m.previous)}</td>
+                          <td>{formatPitchChange(m.metric, m.difference, true)}</td>
+                          <td>{pitchChangeInterval(m)}</td>
+                          <td>
+                            {m.recentCount}/{m.previousCount}
+                          </td>
+                          <td>
+                            {m.recentGames}/{m.previousGames}
+                          </td>
+                          <td>
+                            {formatPitchChange(m.metric, m.recentGameMean)}/
+                            {formatPitchChange(m.metric, m.previousGameMean)}
+                          </td>
+                        </tr>
+                      )),
+                    )}
                 </tbody>
               </table>
             </div>
@@ -191,28 +195,30 @@ export function PitcherChangesPage() {
                 </thead>
                 <tbody>
                   {data.games.flatMap((g) =>
-                    g.groups.map((p) => (
-                      <tr key={`${g.gameId}-${p.pitchType}`}>
-                        <td>
-                          <Link
-                            to={`/replay?${new URLSearchParams({ gameId: g.gameId, revision: String(g.revision) })}`}
-                          >
-                            {g.gameDate} · {g.gameId}
-                          </Link>
-                        </td>
-                        <td>{p.pitchType ?? "미상"}</td>
-                        <td>{p.actualPitches}</td>
-                        <td>{formatPitchChange("usage", p.usageRate)}</td>
-                        <td>{n(p.meanSpeedKph)}</td>
-                        <td>{p.calibratedCount}</td>
-                        <td>
-                          {n(p.calibratedXCm)} / {n(p.calibratedZCm)}
-                        </td>
-                        <td>
-                          {n(p.sdXCm)} / {n(p.sdZCm)}
-                        </td>
-                      </tr>
-                    )),
+                    order
+                      .sort(g.groups, (group) => group.pitchType)
+                      .map((p) => (
+                        <tr key={`${g.gameId}-${p.pitchType}`}>
+                          <td>
+                            <Link
+                              to={`/replay?${new URLSearchParams({ gameId: g.gameId, revision: String(g.revision) })}`}
+                            >
+                              {g.gameDate} · {g.gameId}
+                            </Link>
+                          </td>
+                          <td>{p.pitchType ?? "미상"}</td>
+                          <td>{p.actualPitches}</td>
+                          <td>{formatPitchChange("usage", p.usageRate)}</td>
+                          <td>{n(p.meanSpeedKph)}</td>
+                          <td>{p.calibratedCount}</td>
+                          <td>
+                            {n(p.calibratedXCm)} / {n(p.calibratedZCm)}
+                          </td>
+                          <td>
+                            {n(p.sdXCm)} / {n(p.sdZCm)}
+                          </td>
+                        </tr>
+                      )),
                   )}
                 </tbody>
               </table>

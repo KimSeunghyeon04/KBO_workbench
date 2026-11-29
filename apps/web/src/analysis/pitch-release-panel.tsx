@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import type { PitchReleaseGroup } from "@kbo/contracts";
 
 type PairTypes = readonly [string | null, string | null];
@@ -9,12 +10,15 @@ export function PitchReleasePanel({
   groups: readonly PitchReleaseGroup[];
   pitchTypes?: PairTypes;
 }) {
+  const order = useLeaguePitchOrder();
   const rows = pitchTypes
     ? pitchTypes.map((pitchType, i) => ({
         label: `${i === 0 ? "첫 공" : "두 번째 공"} · ${pitchType ?? "구종 미상"}`,
         group: groups.find((item) => item.pitchType === pitchType),
       }))
-    : groups.map((group) => ({ label: group.pitchType, group }));
+    : order
+        .sort(groups, (group) => group.pitchType)
+        .map((group) => ({ label: group.pitchType, group }));
   const Heading = pitchTypes ? "h3" : "h2";
   return (
     <section className={pitchTypes ? "sequence-release" : "panel"} aria-label="시즌 릴리스 추정">

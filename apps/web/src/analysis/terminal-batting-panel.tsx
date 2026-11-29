@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { AnalysisEvidenceLink } from "./analysis-evidence-link";
 import { useState } from "react";
 import type { BatterProfileResponse } from "@kbo/contracts";
@@ -9,6 +10,7 @@ export function TerminalBattingPanel({
 }: {
   data: BatterProfileResponse["plateAppearances"];
 }) {
+  const order = useLeaguePitchOrder();
   const [type, setType] = useState<string | null>(null),
     [page, setPage] = useState(0);
   const rows = data.rows.filter((r) => type === null || r.terminalType === type);
@@ -35,7 +37,7 @@ export function TerminalBattingPanel({
             </tr>
           </thead>
           <tbody>
-            {[data.total, ...data.byTerminalType].map((g) => (
+            {[data.total, ...order.sort(data.byTerminalType, (row) => row.key)].map((g) => (
               <tr key={g.key}>
                 <th>
                   <button

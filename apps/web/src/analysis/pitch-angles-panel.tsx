@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { analysisQueryMeta } from "./analysis-query-meta";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -40,8 +41,11 @@ export function PitchAnglesPanel({
   );
 }
 function AnglesResult({ data }: { data: PitchAnglesResponse }) {
+  const order = useLeaguePitchOrder();
   const [page, setPage] = useState(0),
-    rows = data.games.flatMap((g) => g.groups.map((p) => ({ ...p, game: g }))),
+    rows = data.games.flatMap((g) =>
+      order.sort(g.groups, (item) => item.pitchType).map((p) => ({ ...p, game: g })),
+    ),
     c = data.coverage;
   return (
     <>
@@ -68,18 +72,20 @@ function AnglesResult({ data }: { data: PitchAnglesResponse }) {
             </tr>
           </thead>
           <tbody>
-            {data.groups.map((g) => (
-              <tr key={g.pitchType ?? "unknown"}>
-                <th>{g.pitchType ?? "미상"}</th>
-                <td>{g.pitches}</td>
-                <td>{number(g.vaaDegrees)}</td>
-                <td>{number(g.sdVaaDegrees)}</td>
-                <td>{number(g.haaDegrees)}</td>
-                <td>{number(g.sdHaaDegrees)}</td>
-                <td>{number(g.meanHeightCm)}</td>
-                <td>{number(g.meanSideCm)}</td>
-              </tr>
-            ))}
+            {order
+              .sort(data.groups, (group) => group.pitchType)
+              .map((g) => (
+                <tr key={g.pitchType ?? "unknown"}>
+                  <th>{g.pitchType ?? "미상"}</th>
+                  <td>{g.pitches}</td>
+                  <td>{number(g.vaaDegrees)}</td>
+                  <td>{number(g.sdVaaDegrees)}</td>
+                  <td>{number(g.haaDegrees)}</td>
+                  <td>{number(g.sdHaaDegrees)}</td>
+                  <td>{number(g.meanHeightCm)}</td>
+                  <td>{number(g.meanSideCm)}</td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>

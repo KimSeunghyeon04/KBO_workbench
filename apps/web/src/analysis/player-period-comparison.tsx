@@ -116,6 +116,7 @@ function PeriodComparisonData({
           <PeriodComparisonResults
             key={JSON.stringify([result.data.first.sourceHash, result.data.second.sourceHash])}
             data={result.data}
+            sortPitchGroups={kind === "pitch-shape" || kind === "batter-profile"}
             defaultMetric={
               kind === "pitch-shape"
                 ? "평균 구속"

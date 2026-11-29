@@ -1,10 +1,20 @@
 import { useState } from "react";
 import type { PeriodMetric, PeriodSnapshot } from "@kbo/contracts";
 import { formatPeriodValue } from "./period-value";
+import { useLeaguePitchOrder } from "./league-pitch-order";
+
+function pitchGroup(label: string) {
+  if (label === "원천 미제공 구종") return { family: "구종", pitch: null };
+  for (const family of ["종결 구종", "구종"]) {
+    if (label.startsWith(`${family} `)) return { family, pitch: label.slice(family.length + 1) };
+  }
+  return { family: label, pitch: null };
+}
 
 export function PeriodComparisonResults({
   data,
   defaultMetric,
+  sortPitchGroups = false,
 }: {
   data: {
     first: PeriodSnapshot;
@@ -13,7 +23,9 @@ export function PeriodComparisonResults({
     warnings: string[];
   };
   defaultMetric: string;
+  sortPitchGroups?: boolean;
 }) {
+  const order = useLeaguePitchOrder();
   const labels = [...new Set(data.metrics.map((row) => row.label))];
   const [metric, setMetric] = useState(
     labels.includes(defaultMetric) ? defaultMetric : (labels[0] ?? ""),
@@ -23,6 +35,19 @@ export function PeriodComparisonResults({
   );
   const groups = [...new Set(data.metrics.map((row) => row.group))];
   const rows = data.metrics.filter((row) => group === "" || row.group === group);
+  if (sortPitchGroups) {
+    const families = [...new Set(groups.map((label) => pitchGroup(label).family))];
+    groups.sort((a, b) => {
+      const left = pitchGroup(a),
+        right = pitchGroup(b);
+      return (
+        families.indexOf(left.family) - families.indexOf(right.family) ||
+        order.compare(left.pitch, right.pitch)
+      );
+    });
+    const groupRank = new Map(groups.map((label, index) => [label, index]));
+    rows.sort((a, b) => (groupRank.get(a.group) ?? 0) - (groupRank.get(b.group) ?? 0));
+  }
   const availableLabels = [...new Set(rows.map((row) => row.label))];
   const activeMetric = availableLabels.includes(metric) ? metric : (availableLabels[0] ?? "");
   const chart = rows.filter((row) => row.label === activeMetric).slice(0, 12);

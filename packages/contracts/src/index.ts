@@ -575,6 +575,12 @@ export {
   type AnalysisScopeOptions,
 } from "./analysis-scope.js";
 export {
+  LeaguePitchUsageQuerySchema,
+  LeaguePitchUsageSchema,
+  type LeaguePitchUsage,
+  type LeaguePitchUsageQuery,
+} from "./league-pitch-usage.js";
+export {
   PitchProfileSchema,
   PitchProfileGroupSchema,
   type PitchProfile,

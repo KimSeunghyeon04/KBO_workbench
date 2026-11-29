@@ -10,7 +10,7 @@ import type {
 import { observedPitchLocation } from "./pitch-location.js";
 import { summarizePitchArsenal } from "./pitch-arsenal.js";
 import { isHit } from "./rules.js";
-const key = (r: { gameId: string; revision: number; pitchId: string }) =>
+export const pitchOutcomeKey = (r: { gameId: string; revision: number; pitchId: string }) =>
   JSON.stringify([r.gameId, r.revision, r.pitchId]);
 const divide = (n: number, d: number) => (d === 0 ? null : n / d);
 const inPlayResults = new Set([
@@ -51,11 +51,16 @@ export function matchesPitchOutcome(
     (query.stance === undefined || query.stance === row.stance)
   );
 }
-function terminalPitchIndex(pas: readonly TerminalPaRow[]) {
+export function terminalPitchIndex(pas: readonly TerminalPaRow[]) {
   return new Map(
     pas.flatMap((pa) =>
       hasTerminalPitch(pa) && pa.terminalActual === true && pa.pitchId !== null
-        ? [[key({ gameId: pa.gameId, revision: pa.revision, pitchId: pa.pitchId }), pa] as const]
+        ? [
+            [
+              pitchOutcomeKey({ gameId: pa.gameId, revision: pa.revision, pitchId: pa.pitchId }),
+              pa,
+            ] as const,
+          ]
         : [],
     ),
   );
@@ -96,7 +101,7 @@ function summarizeWithTerminals(terminal: ReturnType<typeof terminalPitchIndex>)
         }
       }
       if (row.strikes === 2) twoStrikePitches++;
-      const pa = terminal.get(key(row));
+      const pa = terminal.get(pitchOutcomeKey(row));
       if (pa?.result === "strikeout" && row.strikes === 2) terminalStrikeouts++;
       if (pa?.result !== undefined && pa.result !== null && inPlayResults.has(pa.result)) {
         results++;

@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import type {
   PitchAnalysisResponse,
   PitchExpectationGroup,
@@ -27,16 +28,19 @@ export function PitchExpectationPanel({
   readonly colorMode: ColorMode;
   readonly filter: string;
 }): React.JSX.Element {
-  const groups = (
+  const order = useLeaguePitchOrder();
+  const visible = (
     colorMode === "provider"
       ? data.expectation.providerGroups.map((g) => ({ ...g, label: g.pitchType ?? "구종 미상" }))
       : data.expectation.clusterGroups.map((g) => ({
           ...g,
           label: g.clusterId === null ? "미배정" : `클러스터 ${g.clusterId}`,
         }))
-  )
-    .filter((g) => filter === "" || g.label === filter)
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  ).filter((g) => filter === "" || g.label === filter);
+  const groups =
+    colorMode === "provider"
+      ? order.sort(visible, (group) => group.label)
+      : visible.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   const whiffs = (group: PitchExpectationGroup) => (
     <>
       <strong>{rate(group.whiffRate)}</strong>

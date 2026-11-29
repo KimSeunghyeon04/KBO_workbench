@@ -22,12 +22,29 @@ export function gamePitchRowsSql(
 }
 
 export function analysisPitchCatalogSql(role: "pitcher" | "batter"): string {
+  const isBatter = role === "batter";
   const [topSide, bottomSide] = role === "pitcher" ? ["home", "away"] : ["away", "home"];
-  const name =
-    role === "batter" ? "COALESCE(min(roster.player_name),b.player_id)" : "min(roster.player_name)";
+  const name = isBatter
+    ? "COALESCE(min(roster.player_name),b.player_id)"
+    : "min(roster.player_name)";
   const actor = `p.${role}_id`;
   return `WITH selected_games AS MATERIALIZED (${scopedAnalysisGamesSql()})
+    ${
+      isBatter
+        ? `, switch_hitters AS (
+      SELECT DISTINCT profile.player_id
+      FROM analytics.current_game_revisions game
+      CROSS JOIN LATERAL (
+        SELECT bp.player_id FROM analytics.game_batter_profiles bp
+        WHERE bp.game_id=game.game_id AND bp.revision=game.revision AND bp.batting_side='S'
+        OFFSET 0
+      ) profile
+      WHERE game.season=$1
+    )`
+        : ""
+    }
     SELECT b.player_id AS "${role}Id",${name} AS name,sum(b.pitches)::integer AS pitches
+    ${isBatter ? ',bool_or(switch_hitters.player_id IS NOT NULL) AS "switchHitter"' : ""}
     FROM selected_games r
     JOIN workbench.game_team_snapshots away
       ON away.game_id=r.game_id AND away.revision=r.revision AND away.side='away'
@@ -38,12 +55,13 @@ export function analysisPitchCatalogSql(role: "pitcher" | "batter"): string {
         CASE WHEN p.half='top' THEN '${topSide}' ELSE '${bottomSide}' END AS side,count(*) AS pitches
       FROM baseball.pitch_facts p
       WHERE ${actualGamePitchSql}
-        ${role === "batter" ? "AND p.batter_id IS NOT NULL" : ""}
+        ${isBatter ? "AND p.batter_id IS NOT NULL" : ""}
       GROUP BY 1,2
     ) b
     LEFT JOIN workbench.game_roster_snapshots roster
       ON roster.game_id=r.game_id AND roster.revision=r.revision
       AND roster.side=b.side AND roster.player_id=b.player_id
+    ${isBatter ? "LEFT JOIN switch_hitters ON switch_hitters.player_id=b.player_id" : ""}
     GROUP BY b.player_id ORDER BY sum(b.pitches) DESC,b.player_id COLLATE "C"`;
 }
 

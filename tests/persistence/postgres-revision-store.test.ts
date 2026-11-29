@@ -56,6 +56,7 @@ import {
   GameRevisionStore,
   readReplayCatalogCalendar,
   readReplayCatalogPage,
+  readLeaguePitchUsage,
   PitchAnalysisRepository,
   AnalysisCoverageRepository,
   GameCompetitionRepository,
@@ -2144,14 +2145,31 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
       { pitcherId: "hp2", name: "hp2", pitches: 4 },
     ]);
     expect((await batters.catalog(2024, june)).batters).toEqual([
-      { batterId: "a1", name: "a1", pitches: 8 },
+      { batterId: "a1", name: "a1", pitches: 8, switchHitter: false },
     ]);
     expect((await pitchers.catalog(2024, season)).pitchers).toEqual([
       { pitcherId: "hp1", name: "hp0 pitcher", pitches: 8 },
       { pitcherId: "hp2", name: "hp2", pitches: 4 },
     ]);
     expect((await batters.catalog(2024, season)).batters).toEqual([
-      { batterId: "a1", name: "a0 batter", pitches: 12 },
+      { batterId: "a1", name: "a0 batter", pitches: 12, switchHitter: false },
+    ]);
+    await new PlayerBattingProfileRepository(pool).importDataset({
+      gameId: "catalog-july",
+      season: 2024,
+      sourceBundleHash: first.source.sourceBundleHash,
+      observations: [
+        {
+          playerId: "a1",
+          battingSide: "S",
+          rawValue: "우투양타",
+          endpoint: "lineup",
+          sourcePath: "row[0]",
+        },
+      ],
+    });
+    expect((await batters.catalog(2024, june)).batters).toEqual([
+      { batterId: "a1", name: "a1", pitches: 8, switchHitter: true },
     ]);
   });
 
@@ -2642,6 +2660,66 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     }
   });
 
+  it("ranks named actual pitches from the league's current sealed revisions for the selected scope", async () => {
+    const original = pitchAnalysisFixture(2024);
+    await store.importRevision(original);
+    await store.importRevision(pitchAnalysisFixture(2023));
+    const additionalTypes = ["슬라이더", "커브", "커브", "슬라이더"];
+    await store.importRevision(
+      parseStagingGameDocumentV2({
+        ...original,
+        source: { ...original.source, sourceGameId: "league-pitch-order-2024" },
+        metadata: {
+          ...original.metadata,
+          gameId: "league-pitch-order-2024",
+          gameDate: "2024-06-02",
+        },
+        events: original.events.map((event) =>
+          event.kind === "pitch"
+            ? {
+                ...event,
+                payload: { ...event.payload, pitchType: additionalTypes[event.sequence - 2] },
+              }
+            : event,
+        ),
+      }),
+    );
+    const query = { season: 2024, competition: "unknown" } as const;
+    const cache = new BoundedReadCache<Awaited<ReturnType<typeof readLeaguePitchUsage>>>(
+      1024 * 1024,
+      8,
+      60_000,
+    );
+    const before = await readLeaguePitchUsage(pool, query, cache);
+    expect(before.types).toEqual([
+      { pitchType: "슬라이더", pitches: 3 },
+      { pitchType: "직구", pitches: 3 },
+      { pitchType: "커브", pitches: 2 },
+    ]);
+    expect((await readLeaguePitchUsage(pool, { ...query, competition: "regular" })).types).toEqual(
+      [],
+    );
+    expect(await readLeaguePitchUsage(pool, query, cache)).toEqual(before);
+    const draft = await store.loadCorrectionDraft(original.metadata.gameId, 1);
+    await store.importRevision(
+      parseStagingGameDocumentV2({
+        ...draft,
+        events: draft.events.map((event) =>
+          event.kind === "pitch" && event.sequence === 2
+            ? { ...event, payload: { ...event.payload, pitchType: "커브" } }
+            : event,
+        ),
+      }),
+    );
+    const revised = await readLeaguePitchUsage(pool, query, cache);
+    expect(revised.types).toEqual([
+      { pitchType: "슬라이더", pitches: 3 },
+      { pitchType: "커브", pitches: 3 },
+      { pitchType: "직구", pitches: 2 },
+    ]);
+    expect(revised.sourceHash).not.toBe(before.sourceHash);
+  });
+
   it("keeps pitch outcomes separate from official terminal PA grain and current revision", async () => {
     const source = pitchAnalysisFixture(2024);
     await store.importRevision(source);
@@ -2708,6 +2786,17 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     expect(bat.plateAppearances.total).toMatchObject({ pa: 1, ab: 1, strikeouts: 1 });
     expect(bat.plateAppearances.byTerminalType[0]?.key).toBe("직구");
     expect(bat.total.pitches).toBe(4);
+    expect(bat.course.total).toMatchObject({
+      ab: 1,
+      hits: 0,
+      avg: 0,
+      babip: null,
+      contacts: 0,
+      contactRate: 0,
+    });
+    expect(bat.course.cells.every(({ ab, contactRate }) => ab === 0 && contactRate === null)).toBe(
+      true,
+    );
     const nextPeriod = { ...query, dateFrom: "2024-06-02" };
     const batPair = await batters.compare(query, nextPeriod, "a1");
     expect(batPair.first).toEqual(bat);
@@ -3005,7 +3094,7 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     ]);
     const batters = new BatterDisciplineRepository(pool, { getOrCreate: (_key, load) => load() });
     expect((await batters.catalog(2026, options)).batters).toEqual([
-      { batterId: "a1", name: "a1", pitches: 3 },
+      { batterId: "a1", name: "a1", pitches: 3, switchHitter: false },
     ]);
   });
 

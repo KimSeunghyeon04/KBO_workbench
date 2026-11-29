@@ -1,0 +1,266 @@
+.outcome-quick-filters.batter-course-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+}
+
+.batter-course-filters .outcome-active-filters:has(.outcome-filter-chip) {
+  flex-basis: 100%;
+}
+
+.batter-course-filters .outcome-active-filters:not(:has(.outcome-filter-chip)) {
+  padding: 0;
+  border: 0;
+}
+
+.batter-course-pitch-select,
+.batter-course-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.batter-course-pitch-select,
+.batter-course-choices > span,
+.batter-course-viewpoint,
+.batter-course-count {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.batter-course-pitch-select select {
+  min-width: 120px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  color: var(--ui-ink);
+  font: inherit;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+}
+
+.batter-course {
+  display: grid;
+  gap: 12px;
+}
+
+.batter-course-choices > span {
+  margin-right: 4px;
+}
+
+.batter-course-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+  background: var(--ui-surface);
+  padding: 12px 0;
+}
+
+.batter-course-summary h2 {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.batter-course-summary dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.batter-course-summary dl > div {
+  border-left: 1px solid var(--ui-line);
+  padding: 0 14px;
+}
+
+.batter-course-summary dt {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.batter-course-summary dd {
+  margin: 2px 0 0;
+  color: var(--ui-ink);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.batter-course-summary small {
+  display: block;
+  margin-top: 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.batter-course-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.batter-course-chart {
+  min-width: 0;
+  padding: 16px;
+}
+
+.batter-course-heading h2 {
+  margin: 0;
+}
+
+.batter-course-heading {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.batter-course-heading .analysis-button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.batter-course-figure {
+  --batter-course-cool: #aac7e6;
+  --batter-course-neutral: #f6f5f0;
+  --batter-course-warm: #e68176;
+  max-width: 380px;
+}
+
+.batter-course-chart .outcome-zone-legend {
+  color: var(--ui-muted);
+}
+
+.batter-course-figure .outcome-zone-legend i {
+  background: linear-gradient(
+    to right,
+    var(--batter-course-cool),
+    var(--batter-course-neutral),
+    var(--batter-course-warm)
+  );
+}
+
+.batter-course-viewpoint {
+  text-align: center;
+  margin-bottom: 7px;
+}
+
+.batter-course-figure .outcome-zone-grid button {
+  gap: 3px;
+}
+
+.batter-course-figure .outcome-zone-grid button strong {
+  font-size: 15px;
+}
+
+.batter-course-figure .outcome-zone-grid button small {
+  font-size: 11px;
+}
+
+.batter-course-selection {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 14px;
+  padding: 8px 12px;
+  background: var(--ui-selected);
+  border-radius: 4px;
+}
+
+.batter-course-selection h3,
+.batter-course-selection p {
+  margin: 0;
+}
+
+.batter-course-selection h3 {
+  font-size: 13px;
+}
+
+.batter-course-density {
+  width: 100%;
+  max-width: 350px;
+  margin: 0 auto;
+}
+
+.batter-density-plot {
+  position: relative;
+}
+
+.batter-density-plot canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.batter-density-zone {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px dashed #253c43;
+  pointer-events: none;
+}
+
+.batter-density-plot p {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 85%;
+  margin: 0;
+  text-align: center;
+  background: var(--ui-surface);
+  color: var(--ui-muted);
+}
+
+.outcome-zone-legend.batter-density-legend i {
+  background: linear-gradient(to right, #7f9dc9, #e7edf7, #c84943);
+}
+
+.batter-course-breakdown {
+  margin-top: 14px;
+}
+
+.batter-course-breakdown > .panel {
+  margin-top: 8px;
+}
+
+@media (max-width: 940px) {
+  .batter-course-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .batter-course-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .batter-course-summary h2 {
+    padding-inline: 8px;
+  }
+
+  .batter-course-summary dl > div {
+    padding-inline: 8px;
+  }
+
+  .batter-course-summary dl > div:first-child {
+    border-left: 0;
+  }
+
+  .batter-course-summary dd {
+    font-size: 20px;
+  }
+
+  .batter-course-chart {
+    padding: 12px;
+  }
+}

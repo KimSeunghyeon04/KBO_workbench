@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { PitcherChangesResponse } from "@kbo/contracts";
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import {
   formatPitchChange,
   pitchChangeDescriptions,
@@ -17,19 +18,20 @@ function windowLabel(window: PitcherChangesResponse["recent"]): string {
 }
 
 export function PitcherChangeSummary({ data }: { data: PitcherChangesResponse }) {
+  const order = useLeaguePitchOrder();
   const [selected, setSelected] = useState<PitchChangeMetricKey>("speedKph");
   const groups = [...data.changes]
     .sort((a, b) => {
       const count = (g: typeof a) => g.metrics.find((m) => m.metric === "usage")?.recentCount ?? 0;
-      const left = a.pitchType ?? "",
-        right = b.pitchType ?? "";
-      return count(b) - count(a) || (left < right ? -1 : left > right ? 1 : 0);
+      return count(b) - count(a) || order.compare(a.pitchType, b.pitchType);
     })
     .slice(0, 3);
-  const rows = groups.flatMap((group) => {
-    const metric = group.metrics.find((m) => m.metric === selected);
-    return metric ? [{ pitchType: group.pitchType, metric }] : [];
-  });
+  const rows = order
+    .sort(groups, (group) => group.pitchType)
+    .flatMap((group) => {
+      const metric = group.metrics.find((m) => m.metric === selected);
+      return metric ? [{ pitchType: group.pitchType, metric }] : [];
+    });
   const extent =
     Math.max(
       0.01,

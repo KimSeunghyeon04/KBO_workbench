@@ -161,3 +161,160 @@ it("keeps actual location independent of missing lateral coefficients and reject
   expect(observedPitchLocation({ ...row, batterHeightCm: null })).toBeNull();
   expect((observedPitchLocation({ ...row, crossPlateX: 100 })?.cell ?? -1) % 5).toBe(4);
 });
+
+it("attributes batter course rates to eligible terminal pitches, retaining all out-of-zone bins", () => {
+  const slider = { pitchType: "슬라이더" };
+  const inPlay = { swing: true, inPlay: true, pitchCall: "in_play" } as const;
+  const rows = [
+    outcomeRow({ ...slider, ...inPlay, pitchId: "single" }),
+    outcomeRow({ ...slider, ...inPlay, pitchId: "hr", crossPlateX: 2, inZone: false }),
+    outcomeRow({ ...slider, ...inPlay, pitchId: "double", trackingId: null, inZone: null }),
+    outcomeRow({
+      ...slider,
+      pitchId: "k",
+      strikes: 2,
+      pitchCall: "swinging_strike",
+      swing: true,
+      whiff: true,
+      calledStrike: false,
+    }),
+    outcomeRow({ ...slider, ...inPlay, pitchId: "sf" }),
+    outcomeRow({ ...slider, ...inPlay, pitchId: "sh" }),
+    outcomeRow({ ...slider, ...inPlay, pitchId: "other-batter" }),
+    outcomeRow({ ...slider, pitchId: "looking" }),
+    outcomeRow({ ...slider, pitchId: "foul", pitchCall: "foul", swing: true }),
+    outcomeRow({
+      ...slider,
+      pitchId: "tip",
+      pitchCall: "foul_tip",
+      swing: true,
+      crossPlateX: 2,
+      inZone: false,
+    }),
+    outcomeRow({
+      ...slider,
+      pitchId: "bunt",
+      pitchCall: "foul_bunt",
+      swing: true,
+      eligible: false,
+    }),
+    outcomeRow({
+      ...slider,
+      pitchId: "miss",
+      pitchCall: "swinging_strike",
+      swing: true,
+      whiff: true,
+      crossPlateX: 2,
+      inZone: false,
+    }),
+    outcomeRow({ ...inPlay, pitchId: "fastball" }),
+  ];
+  const terminalInPlay = { inPlay: true, pitchCall: "in_play" } as const;
+  const pa = [
+    terminalPa({ ...slider, ...terminalInPlay, pitchId: "single", result: "single" }),
+    terminalPa({ ...slider, ...terminalInPlay, pitchId: "hr", result: "home_run" }),
+    terminalPa({ ...slider, ...terminalInPlay, pitchId: "double", result: "double" }),
+    terminalPa({ ...slider, pitchId: "k", pitchCall: "swinging_strike" }),
+    terminalPa({
+      ...slider,
+      ...terminalInPlay,
+      pitchId: "sf",
+      result: "sacrifice_fly",
+      countsAsAb: false,
+    }),
+    terminalPa({
+      ...slider,
+      ...terminalInPlay,
+      pitchId: "sh",
+      result: "sacrifice_bunt",
+      countsAsAb: false,
+    }),
+    terminalPa({
+      ...slider,
+      ...terminalInPlay,
+      pitchId: "other-batter",
+      terminalBatterId: "replacement",
+      result: "field_out",
+    }),
+    terminalPa({ ...terminalInPlay, pitchId: "fastball", result: "triple" }),
+    terminalPa({ ...slider, pitchId: "automatic-k", terminalActual: false }),
+  ];
+  const selected = analyzeBatterProfile({ ...query, ...slider }, "b1", scope, hash, rows, pa);
+  expect(Value.Check(BatterProfileResponseSchema, selected)).toBe(true);
+  expect(selected.course).toMatchObject({
+    pitchTypes: ["슬라이더", "직구"],
+    total: {
+      ab: 4,
+      hits: 3,
+      totalBases: 7,
+      extraBases: 4,
+      doubles: 1,
+      triples: 0,
+      homeRuns: 1,
+      avg: 0.75,
+      slg: 1.75,
+      iso: 1,
+      homeRunRate: 0.25,
+      babipHits: 2,
+      babipBalls: 3,
+      babip: 2 / 3,
+      fouls: 3,
+      foulRate: 3 / 11,
+      contacts: 9,
+      contactRate: 9 / 11,
+    },
+    zoneContacts: 6,
+    zoneContactRate: 6 / 7,
+    outsideContacts: 2,
+    outsideContactRate: 2 / 3,
+  });
+  expect(selected.course.cells[12]).toMatchObject({
+    ab: 2,
+    hits: 1,
+    babipHits: 1,
+    babipBalls: 2,
+    babip: 0.5,
+    fouls: 2,
+    foulRate: 2 / 7,
+  });
+  expect(selected.course.cells[14]).toMatchObject({
+    ab: 1,
+    homeRuns: 1,
+    babip: null,
+    contactRate: 2 / 3,
+  });
+  expect(selected.course.cells[0]).toMatchObject({
+    avg: null,
+    contactRate: null,
+    homeRunRate: null,
+  });
+  const discipline = analyzeBatterProfile(
+    { ...query, ...slider, cohort: "discipline" },
+    "b1",
+    scope,
+    hash,
+    rows,
+    pa,
+  );
+  expect(discipline.course.total).toMatchObject({
+    fouls: 2,
+    foulRate: 0.2,
+    contactRate: 0.8,
+    babip: 2 / 3,
+  });
+  const twoStrikes = analyzeBatterProfile(
+    { ...query, ...slider, strikes: 2 },
+    "b1",
+    scope,
+    hash,
+    rows,
+    pa,
+  );
+  expect(twoStrikes.course.total).toMatchObject({
+    ab: 1,
+    hits: 0,
+    avg: 0,
+    babip: null,
+    contactRate: 0,
+  });
+});

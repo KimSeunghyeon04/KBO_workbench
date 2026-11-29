@@ -11,6 +11,10 @@ export function isActualPitch(call: PitchCall): boolean {
   return call !== "automatic_ball" && call !== "automatic_strike" && call !== "no_pitch";
 }
 
+export function isFoulPitchCall(call: PitchCall): boolean {
+  return call === "foul" || call === "foul_bunt" || call === "foul_tip";
+}
+
 export function applyPitchCall(balls: number, strikes: number, call: PitchCall): CountTransition {
   const actual = isActualPitch(call);
   switch (call) {

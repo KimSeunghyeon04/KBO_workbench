@@ -1,4 +1,5 @@
 import { analysisQueryMeta } from "../analysis/analysis-query-meta";
+import { useLeaguePitchOrder } from "../analysis/league-pitch-order";
 import { useQuery } from "@tanstack/react-query";
 import { AnalysisQueryError } from "../analysis/analysis-query-error";
 import { useEffect, useState } from "react";
@@ -19,6 +20,7 @@ const inheritedLabels = {
   unknown: "미확인",
 };
 export function PitcherWorkloadPage() {
+  const order = useLeaguePitchOrder();
   const { params, selected, season, scope, change: changeScope } = useAnalysisScope();
   const [game, setGame] = useState<string | null>(null);
   const query = { season, ...scope.options };
@@ -194,18 +196,23 @@ export function PitcherWorkloadPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {detail.buckets.map((b) => (
-                    <tr key={`${b.bucket}-${b.pitchType}-${b.stance}`}>
-                      <td>{b.bucket}</td>
-                      <td>{b.pitchType ?? "미상"}</td>
-                      <td>{b.stance ?? "미상"}</td>
-                      <td>{b.pitches}</td>
-                      <td>{b.speedCount}</td>
-                      <td>{b.meanSpeedKph?.toFixed(1) ?? "—"}</td>
-                      <td>{b.swings}</td>
-                      <td>{b.whiffs}</td>
-                    </tr>
-                  ))}
+                  {[...detail.buckets]
+                    .sort(
+                      (a, b) =>
+                        a.bucket.localeCompare(b.bucket) || order.compare(a.pitchType, b.pitchType),
+                    )
+                    .map((b) => (
+                      <tr key={`${b.bucket}-${b.pitchType}-${b.stance}`}>
+                        <td>{b.bucket}</td>
+                        <td>{b.pitchType ?? "미상"}</td>
+                        <td>{b.stance ?? "미상"}</td>
+                        <td>{b.pitches}</td>
+                        <td>{b.speedCount}</td>
+                        <td>{b.meanSpeedKph?.toFixed(1) ?? "—"}</td>
+                        <td>{b.swings}</td>
+                        <td>{b.whiffs}</td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>

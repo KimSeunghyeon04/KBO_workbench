@@ -5,6 +5,7 @@ import { AppShell } from "./components/app-shell";
 import { PlayerAnalysisFrame } from "./analysis/player-analysis-frame";
 import { playerGamesPath, playerSplitsPath } from "./analysis/player-analysis-navigation";
 import { AnalysisRefreshBoundary } from "./analysis/analysis-seasons";
+import { LeaguePitchOrderBoundary } from "./analysis/league-pitch-order-boundary";
 import { NotFoundPage } from "./pages/not-found-page";
 const AnalysisPlayersPage = lazy(() =>
   import("./pages/analysis-players-page").then((m) => ({ default: m.AnalysisPlayersPage })),
@@ -109,18 +110,26 @@ export function App(): React.JSX.Element {
             <Route path="/replay" element={<ReplayPage />} />
             <Route path="/analysis" element={<AnalysisPlayersPage />} />
             <Route path="/analysis/players" element={<AnalysisPlayersPage />} />
-            <Route path="/analysis/pitch-shape" element={<PitchAnalysisPage />} />
-            <Route path="/analysis/batter-discipline" element={<BatterDisciplinePage />} />
+            <Route element={<LeaguePitchOrderBoundary />}>
+              <Route path="/analysis/pitch-shape" element={<PitchAnalysisPage />} />
+              <Route path="/analysis/batter-discipline" element={<BatterDisciplinePage />} />
+              <Route path="/analysis/pitcher-changes" element={<PitcherChangesPage />} />
+              <Route path="/analysis/pitch-sequences" element={<PitchSequencesPage />} />
+              <Route path="/analysis/pitcher-workload" element={<PitcherWorkloadPage />} />
+              <Route path="/analysis/matchups" element={<MatchupPage />} />
+              <Route
+                path="/analysis/pitch-location"
+                element={<PitchOutcomesPage role="pitcher" />}
+              />
+              <Route
+                path="/analysis/batter-profile"
+                element={<PitchOutcomesPage role="batter" />}
+              />
+            </Route>
             <Route path="/analysis/coverage" element={<AnalysisCoveragePage />} />
             <Route path="/analysis/models" element={<AnalysisModelsPage />} />
             <Route path="/analysis/park-environment" element={<ParkEnvironmentPage />} />
-            <Route path="/analysis/pitcher-changes" element={<PitcherChangesPage />} />
-            <Route path="/analysis/pitch-sequences" element={<PitchSequencesPage />} />
             <Route path="/analysis/baserunning" element={<BaserunningPage />} />
-            <Route path="/analysis/pitcher-workload" element={<PitcherWorkloadPage />} />
-            <Route path="/analysis/matchups" element={<MatchupPage />} />
-            <Route path="/analysis/pitch-location" element={<PitchOutcomesPage role="pitcher" />} />
-            <Route path="/analysis/batter-profile" element={<PitchOutcomesPage role="batter" />} />
             <Route path="/analysis/statistics" element={<PlayerStatisticsPage />} />
             <Route path="/analysis/player-statistics" element={<PlayerBasicStatisticsPage />} />
             <Route path={playerGamesPath} element={<PlayerGamesPage />} />

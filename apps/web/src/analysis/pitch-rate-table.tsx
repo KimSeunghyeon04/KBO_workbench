@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { useMemo, useState, type ReactNode } from "react";
 import type { PitchRateGroup, PitchLocationResponse, BatterProfileResponse } from "@kbo/contracts";
 import { outcomeGroupLabel } from "./pitch-outcome-presentation";
@@ -346,6 +347,7 @@ export function PitchOutcomeBreakdown({
   selectedType?: string | null;
 }) {
   const [selected, setSelected] = useState("type");
+  const order = useLeaguePitchOrder();
   const groups = [
     { id: "type", label: "구종별", title: "구종별 반응", rows: data.byType },
     { id: "count", label: "카운트별", title: "카운트별 반응", rows: data.byCount },
@@ -360,7 +362,7 @@ export function PitchOutcomeBreakdown({
   return (
     <PitchRateTable
       title={active.title}
-      rows={active.rows}
+      rows={active.id === "type" ? order.sort(active.rows, (row) => row.key) : active.rows}
       typeSample={active.id === "type" ? data.total.pitches : undefined}
       onSelectType={active.id === "type" ? onSelectType : undefined}
       selectedType={selectedType}

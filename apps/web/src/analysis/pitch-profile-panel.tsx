@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import type { PitchProfile } from "@kbo/contracts";
 const n = (x: number | null) => (x === null ? "—" : x.toFixed(1));
 export function PitchProfilePanel({ profile }: { profile: PitchProfile }) {
@@ -33,6 +34,7 @@ function ProfileTable({
   label: string;
   periods: readonly Pick<PitchProfile["months"][number], "month" | "groups">[];
 }) {
+  const order = useLeaguePitchOrder();
   return (
     <div className="table-scroll" tabIndex={0}>
       <table aria-label={label}>
@@ -53,33 +55,35 @@ function ProfileTable({
         </thead>
         <tbody>
           {periods.flatMap((period) =>
-            period.groups.map((g) => (
-              <tr key={JSON.stringify([period.month, g.pitchType])}>
-                <th>{period.month}</th>
-                <th>{g.pitchType ?? "구종 미상"}</th>
-                <td>{g.actualPitches}</td>
-                <td>{g.usageRate === null ? "—" : `${(100 * g.usageRate).toFixed(1)}%`}</td>
-                <td>
-                  {n(g.meanSpeedKph)} · {g.speedCount}
-                </td>
-                <td>
-                  {g.shapeCount} · {g.calibratedCount}
-                </td>
-                <td>
-                  {n(g.meanXCm)} ± {n(g.sdXCm)}
-                </td>
-                <td>
-                  {n(g.meanZCm)} ± {n(g.sdZCm)}
-                </td>
-                <td>{n(g.meanArrivalMs)}</td>
-                <td>
-                  {n(g.calibratedXCm)} / {n(g.calibratedZCm)} / {n(g.calibratedArrivalMs)}
-                </td>
-                <td>
-                  {g.whiffs}/{g.swings}
-                </td>
-              </tr>
-            )),
+            order
+              .sort(period.groups, (group) => group.pitchType)
+              .map((g) => (
+                <tr key={JSON.stringify([period.month, g.pitchType])}>
+                  <th>{period.month}</th>
+                  <th>{g.pitchType ?? "구종 미상"}</th>
+                  <td>{g.actualPitches}</td>
+                  <td>{g.usageRate === null ? "—" : `${(100 * g.usageRate).toFixed(1)}%`}</td>
+                  <td>
+                    {n(g.meanSpeedKph)} · {g.speedCount}
+                  </td>
+                  <td>
+                    {g.shapeCount} · {g.calibratedCount}
+                  </td>
+                  <td>
+                    {n(g.meanXCm)} ± {n(g.sdXCm)}
+                  </td>
+                  <td>
+                    {n(g.meanZCm)} ± {n(g.sdZCm)}
+                  </td>
+                  <td>{n(g.meanArrivalMs)}</td>
+                  <td>
+                    {n(g.calibratedXCm)} / {n(g.calibratedZCm)} / {n(g.calibratedArrivalMs)}
+                  </td>
+                  <td>
+                    {g.whiffs}/{g.swings}
+                  </td>
+                </tr>
+              )),
           )}
         </tbody>
       </table>

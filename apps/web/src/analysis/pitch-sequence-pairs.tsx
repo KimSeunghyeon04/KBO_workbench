@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import type { PitchSequenceResponse } from "@kbo/contracts";
 import { pitchCallLabel } from "../events/relay-text";
 import { replayEvidenceUrl } from "../replay/evidence-target";
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import { SampleRate } from "./sample-rate";
 import { PitchSequenceTrajectory } from "./pitch-sequence-trajectory";
 import { PitchSequenceGroups } from "./pitch-sequence-groups";
@@ -45,6 +46,15 @@ export function PitchSequencePairs({ data }: { data: PitchSequenceResponse }) {
     return groups;
   }, [data.pairs]);
   const pairs = group === null ? data.pairs : (pairGroups.get(group) ?? []);
+  const order = useLeaguePitchOrder();
+  const groups = [...data.groups].sort((a, b) => {
+    const first = pairGroups.get(a.key)?.[0];
+    const second = pairGroups.get(b.key)?.[0];
+    return (
+      order.compare(first?.previous.pitchType ?? null, second?.previous.pitchType ?? null) ||
+      order.compare(first?.current.pitchType ?? null, second?.current.pitchType ?? null)
+    );
+  });
   const selected = pairs[index];
   const labelFor = (key: string) => {
     const pair = pairGroups.get(key)?.[0];
@@ -62,7 +72,7 @@ export function PitchSequencePairs({ data }: { data: PitchSequenceResponse }) {
   return (
     <>
       <PitchSequenceGroups
-        groups={data.groups}
+        groups={groups}
         group={group}
         labelFor={labelFor}
         onSelect={selectGroup}
@@ -144,7 +154,7 @@ export function PitchSequencePairs({ data }: { data: PitchSequenceResponse }) {
               </tr>
             </thead>
             <tbody>
-              {data.groups.map((g) => {
+              {groups.map((g) => {
                 return (
                   <tr key={g.key}>
                     <th scope="row">

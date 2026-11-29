@@ -1,3 +1,4 @@
+import { useLeaguePitchOrder } from "../analysis/league-pitch-order";
 import { analysisQueryMeta } from "../analysis/analysis-query-meta";
 import { useAnalysisSeason } from "../analysis/analysis-seasons";
 import { AnalysisEvidenceLink } from "../analysis/analysis-evidence-link";
@@ -67,6 +68,7 @@ export function PitchAnalysisPage(): React.JSX.Element {
   const filter = colorMode === "cluster" ? clusterFilter : pitchType;
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   useEffect(() => setSelectedKey(null), [season, pitcherId]);
+  const order = useLeaguePitchOrder();
   const types = useMemo(
     () =>
       [
@@ -99,10 +101,11 @@ export function PitchAnalysisPage(): React.JSX.Element {
       group.provider.set(type, (group.provider.get(type) ?? 0) + 1);
       grouped.set(label, group);
     }
-    return [...grouped.values()].sort(
-      (a, b) => b.count - a.count || a.label.localeCompare(b.label),
-    );
-  }, [analysis.data, colorMode, types]);
+    const values = [...grouped.values()];
+    return colorMode === "provider"
+      ? order.sort(values, (group) => group.label)
+      : values.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [analysis.data, colorMode, types, order]);
   const active = updating
     ? null
     : (points.find((point) => pitchKey(point) === selectedKey) ?? null);
@@ -276,7 +279,8 @@ export function PitchAnalysisPage(): React.JSX.Element {
                 <details>
                   <summary>기본값의 중계 구종 구성</summary>
                   <p>
-                    {types
+                    {order
+                      .sort(types, (type) => type)
                       .map(
                         (type) =>
                           `${type} ${data.points.filter((p) => (p.pitchType ?? "구종 미상") === type).length.toLocaleString()}구`,
@@ -333,8 +337,8 @@ export function PitchAnalysisPage(): React.JSX.Element {
                         {colorMode === "cluster" && (
                           <small>
                             중계:{" "}
-                            {[...group.provider]
-                              .sort((a, b) => b[1] - a[1])
+                            {order
+                              .sort([...group.provider], ([type]) => type)
                               .map(([type, count]) => `${type} ${count}`)
                               .join(" · ")}
                           </small>

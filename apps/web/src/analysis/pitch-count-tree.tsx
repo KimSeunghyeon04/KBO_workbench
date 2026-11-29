@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { BatterCountFlowGroup, PitchCountFlowGroup, PitchCountOutcome } from "@kbo/contracts";
 import { outcomePercent } from "./pitch-outcome-presentation";
+import { useLeaguePitchOrder } from "./league-pitch-order";
 
 const width = 382;
 const height = 503;
@@ -167,21 +168,27 @@ function FlowRoutes({
 
 function pieWedges(types: readonly TypeGroup[]) {
   // When a category reaches the minimum, split the remaining space in the original proportions.
+  const bySize = [...types].sort((a, b) => b.pitches - a.pitches);
   const minimumAngle = Math.min(10, 360 / types.length);
   let remainingAngle = 360;
   let remainingPitches = types.reduce((sum, type) => sum + type.pitches, 0);
   let proportionalTypes = types.length;
-  for (const { pitches } of [...types].reverse()) {
+  for (const { pitches } of [...bySize].reverse()) {
     if (proportionalTypes === 1 || pitches * remainingAngle >= minimumAngle * remainingPitches)
       break;
     proportionalTypes--;
     remainingAngle -= minimumAngle;
     remainingPitches -= pitches;
   }
-  return types.map((type, index) => ({
-    type,
-    angle:
+  const angles = new Map(
+    bySize.map((type, index) => [
+      type.pitchType,
       index < proportionalTypes ? (type.pitches * remainingAngle) / remainingPitches : minimumAngle,
+    ]),
+  );
+  return types.map((type) => ({
+    type,
+    angle: angles.get(type.pitchType) ?? 0,
   }));
 }
 
@@ -255,11 +262,9 @@ export function PitchCountTree({
     if (open?.mode === "keyboard")
       picker.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [open]);
+  const order = useLeaguePitchOrder();
   const typesByCount = new Map(
-    [...groups].map(([key, group]) => [
-      key,
-      [...group.types].sort((a, b) => b.pitches - a.pitches),
-    ]),
+    [...groups].map(([key, group]) => [key, order.sort(group.types, (type) => type.pitchType)]),
   );
   const openTypes = open === null ? undefined : typesByCount.get(open.count.key);
   const openX = open === null ? 0 : (open.count.x / width) * 100;

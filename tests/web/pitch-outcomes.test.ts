@@ -40,6 +40,7 @@ function mockOutcomes(
   rows: (PitchOutcomeRow & { pitcherHand?: PitcherHand | null })[] = [outcomeRow()],
   pas: (TerminalPaRow & { pitcherHand?: PitcherHand | null })[] = [terminalPa()],
   flowResponse?: () => Response | undefined,
+  switchHitter = false,
 ) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const u = new URL(String(input), "http://localhost");
@@ -62,7 +63,7 @@ function mockOutcomes(
       return Response.json({
         season: query.season,
         scope,
-        batters: [{ batterId: "b1", name: "타자", pitches: rows.length }],
+        batters: [{ batterId: "b1", name: "타자", pitches: rows.length, switchHitter }],
       });
     if (u.pathname.endsWith("pitch-shape"))
       return Response.json({
@@ -298,7 +299,12 @@ it("pools opponents, changes all batter arrows and swings, and carries the exact
   });
   expect(url().has("locationCell")).toBe(false);
   expect(url().has("stance")).toBe(false);
-  expect(screen.getByRole("button", { name: "구종: 슬라이더 조건 해제" })).toBeTruthy();
+  expect(
+    within(screen.getByRole("combobox", { name: "구종", exact: true })).getByRole("option", {
+      name: "슬라이더",
+      selected: true,
+    }),
+  ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "이전 주소" }));
   const restored = await screen.findByRole("figure", { name: "상대 투수 전체" });
@@ -310,7 +316,12 @@ it("pools opponents, changes all batter arrows and swings, and carries the exact
   fireEvent.click(screen.getByRole("button", { name: "같은 조건으로 코스 보기" }));
   await screen.findByRole("group", { name: "실제 코스 지도" });
   expect(url().get("pitchType")).toBe("");
-  expect(screen.getByRole("button", { name: "구종: 미상 조건 해제" })).toBeTruthy();
+  expect(
+    within(screen.getByRole("combobox", { name: "구종", exact: true })).getByRole("option", {
+      name: "구종 미상",
+      selected: true,
+    }),
+  ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "이전 주소" }));
   const all = await screen.findByRole("figure", { name: "상대 투수 전체" });
@@ -369,7 +380,7 @@ it("filters both opponent trees by one pitch and keeps the hand in the map drill
     pitchType: "슬라이더",
   });
   expect(request.searchParams.has("stance")).toBe(false);
-  expect(screen.getByRole("button", { name: "우완 상대 조건 해제" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "우완 상대", pressed: true })).toBeTruthy();
 });
 
 it("keeps unknown-hand pitches in the pooled view when there are no confirmed opponents", async () => {
@@ -426,21 +437,21 @@ it("draws count wedges by observed use while keeping small wedges selectable and
     return { start, sweep: (end - start + 360) % 360 };
   });
   expect(arcs.map(({ sweep }) => sweep)).toEqual([
+    expect.closeTo(10),
     expect.closeTo((340 * 75) / 98),
     expect.closeTo((340 * 23) / 98),
-    expect.closeTo(10),
     expect.closeTo(10),
   ]);
   expect(arcs[0]?.start).toBeCloseTo(0);
   fireEvent.click(node);
   const options = within(tree).getAllByRole("button", { name: /%$/ });
   expect(options.map((option) => option.getAttribute("aria-label"))).toEqual([
+    "슬라이더 1.0%",
     "직구 75.0%",
     "체인지업 23.0%",
-    "슬라이더 1.0%",
     "커브 1.0%",
   ]);
-  const rareWedge = wedges[2];
+  const rareWedge = wedges[0];
   if (rareWedge === undefined) throw new Error("Expected a rare pitch wedge");
   fireEvent.click(rareWedge);
   expect(screen.getByRole("heading", { name: "0–0 · 슬라이더 한 공 뒤" })).toBeTruthy();
@@ -582,6 +593,185 @@ it("keeps pitch and PA denominators distinct while disclosing detailed metrics a
   expect(within(evidence.details).queryAllByRole("link")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "모든 코스", exact: true }));
   expect(within(evidence.details).getByRole("link", { name: "투구 장면 r1" })).toBeTruthy();
+});
+
+it("changes the batter summary and both maps only for the right filters", async () => {
+  const fetch = mockOutcomes(
+    [
+      outcomeRow({
+        pitchId: "hr",
+        pitchType: "슬라이더",
+        inPlay: true,
+        swing: true,
+        pitchCall: "in_play",
+      }),
+      outcomeRow({
+        pitchId: "foul",
+        pitchType: "슬라이더",
+        swing: true,
+        pitchCall: "foul",
+        inZone: false,
+        crossPlateX: 1.2,
+      }),
+      outcomeRow({
+        pitchId: "ball",
+        pitchType: "직구",
+        pitchCall: "ball",
+        calledStrike: false,
+        csw: false,
+      }),
+    ],
+    [
+      terminalPa({
+        pitchId: "hr",
+        pitchType: "슬라이더",
+        result: "home_run",
+        pitchCall: "in_play",
+        inPlay: true,
+      }),
+    ],
+  );
+  show("batter", "season=2024&competition=unknown&batter=b1");
+  const summary = await screen.findByRole("region", { name: "요약" });
+  expect(within(summary).getByText("1안타 / 1타수")).toBeTruthy();
+  const before = fetch.mock.calls.length;
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "지도 세부 지표" })).getByRole("button", {
+      name: "BABIP",
+    }),
+  );
+  expect(screen.getByRole("heading", { name: "코스별 BABIP" })).toBeTruthy();
+  expect(within(summary).getByText("1안타 / 1타수")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(before);
+
+  const pitchType = screen.getByRole("combobox", { name: "구종", exact: true });
+  const slider = within(pitchType).getByRole("option", { name: "슬라이더" });
+  fireEvent.change(pitchType, { target: { value: slider.getAttribute("value") } });
+  await screen.findByRole("heading", { name: "슬라이더 코스별 BABIP" });
+  const densityHeading = screen.getByRole("heading", { name: "슬라이더 투구 위치 분포" });
+  expect(densityHeading.parentElement?.textContent).toContain("2구");
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "지도 세부 지표" })).getByRole("button", {
+      name: "파울률",
+    }),
+  );
+  expect(
+    within(screen.getByRole("group", { name: "실제 코스 지도" })).getByRole("button", {
+      name: /오른쪽 바깥, 파울률 100\.0%, 파울 1 \/ 스윙 1/,
+    }),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "요약" })).getByText("1파울 / 2스윙"),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("group", { name: "실제 코스 지도" })).getAllByRole("button"),
+  ).toHaveLength(25);
+
+  for (const name of ["스윙률", "컨택률"]) {
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "분석 항목" })).getByRole("button", { name }),
+    );
+    expect(screen.getByRole("heading", { name: `슬라이더 코스별 ${name}` })).toBeTruthy();
+  }
+  expect(
+    within(screen.getByRole("region", { name: "요약" })).getByText("존 밖 컨택률"),
+  ).toBeTruthy();
+});
+
+it("filters the summary and both batter course maps together by the opposing pitcher hand", async () => {
+  const fetch = mockOutcomes(
+    [
+      {
+        ...outcomeRow({ pitchId: "left-hit", paId: "left", inPlay: true, pitchCall: "in_play" }),
+        pitcherHand: "L",
+      },
+      {
+        ...outcomeRow({
+          pitchId: "right-out",
+          paId: "right",
+          inPlay: true,
+          pitchCall: "in_play",
+          crossPlateX: 1.2,
+          inZone: false,
+        }),
+        pitcherHand: "R",
+      },
+      { ...outcomeRow({ pitchId: "unknown" }), pitcherHand: null },
+    ],
+    [
+      {
+        ...terminalPa({
+          pitchId: "left-hit",
+          paId: "left",
+          result: "single",
+          pitchCall: "in_play",
+          inPlay: true,
+        }),
+        pitcherHand: "L",
+      },
+      {
+        ...terminalPa({
+          pitchId: "right-out",
+          paId: "right",
+          result: "field_out",
+          pitchCall: "in_play",
+          inPlay: true,
+        }),
+        pitcherHand: "R",
+      },
+    ],
+  );
+  show("batter");
+  const controls = within(screen.getByRole("region", { name: "빠른 상황 조건" }));
+  const opponent = controls.getByRole("group", { name: "상대 투수 바로 선택" });
+  expect(controls.getAllByRole("group")[0]).toBe(opponent);
+  expect(controls.queryByRole("group", { name: "타석 바로 선택" })).toBeNull();
+  const summary = () => within(screen.getByRole("region", { name: "요약" }));
+  const map = () => within(screen.getByRole("group", { name: "실제 코스 지도" }));
+  const density = () =>
+    screen.getByRole("heading", { name: "투구 위치 분포" }).parentElement?.textContent;
+  await screen.findByText("1안타 / 2타수");
+  expect(density()).toContain("3구");
+
+  fireEvent.click(within(opponent).getByRole("button", { name: "좌완 상대" }));
+  await screen.findByText("1안타 / 1타수");
+  expect(summary().getByText("1안타 / 1타수")).toBeTruthy();
+  expect(map().getByRole("button", { name: /타율 1\.000, 안타 1 \/ 타수 1/ })).toBeTruthy();
+  expect(map().queryByRole("button", { name: /오른쪽 바깥, 타율 \.000/ })).toBeNull();
+  expect(density()).toContain("1구");
+
+  fireEvent.click(within(opponent).getByRole("button", { name: "우완 상대" }));
+  await screen.findByText("0안타 / 1타수");
+  expect(summary().getByText("0안타 / 1타수")).toBeTruthy();
+  expect(
+    map().getByRole("button", { name: /오른쪽 바깥, 타율 \.000, 안타 0 \/ 타수 1/ }),
+  ).toBeTruthy();
+  expect(density()).toContain("1구");
+  const requests = fetch.mock.calls
+    .map(([input]) => String(input))
+    .filter((path) => path.includes("batter-profile/b1?"));
+  expect(
+    requests.map((path) => new URL(path, "http://localhost").searchParams.get("pitcherHand")),
+  ).toEqual([null, "L", "R"]);
+
+  fireEvent.click(within(opponent).getByRole("button", { name: "전체 상대" }));
+  await screen.findByText("1안타 / 2타수");
+  expect(density()).toContain("3구");
+});
+
+it("keeps batting stance independent when a switch hitter chooses an opposing pitcher hand", async () => {
+  mockOutcomes(undefined, undefined, undefined, true);
+  show("batter", "season=2024&competition=unknown&batter=b1&pitcherHand=L");
+  const sides = await screen.findByRole("group", { name: "타석 바로 선택" });
+  fireEvent.click(within(sides).getByRole("button", { name: "좌타석" }));
+  expect(within(sides).getByRole("button", { name: "좌타석", pressed: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "좌완 상대", pressed: true })).toBeTruthy();
+  const current = () => new URLSearchParams(screen.getByLabelText("현재 주소").textContent ?? "");
+  expect(current().get("stance")).toBe("L");
+  fireEvent.click(screen.getByRole("button", { name: "우완 상대" }));
+  expect(current().get("pitcherHand")).toBe("R");
+  expect(current().get("stance")).toBe("L");
+  expect(screen.getByRole("button", { name: "좌타석", pressed: true })).toBeTruthy();
 });
 
 it("shows only applied controls on the terminal tab and restores pitch conditions on return", async () => {

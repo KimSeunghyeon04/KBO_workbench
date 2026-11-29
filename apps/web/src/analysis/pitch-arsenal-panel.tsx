@@ -5,6 +5,7 @@ import {
   type PitchCountFlowGroup,
 } from "@kbo/contracts";
 import { PitchCountResultsTable } from "./pitch-count-results-table";
+import { useLeaguePitchOrder } from "./league-pitch-order";
 import {
   countFlowSample,
   countText,
@@ -54,6 +55,7 @@ export function PitchArsenalPanel({
   role?: "pitcher" | "batter";
   byPitcherHand?: BatterCountFlowResponse["byPitcherHand"];
 }) {
+  const order = useLeaguePitchOrder();
   const [mode, setMode] = useState<"all" | "split">(role === "batter" ? "all" : "split");
   const [inspected, setInspected] = useState(0);
   const [filter, setFilter] = useState<PitchSelection>();
@@ -156,15 +158,17 @@ export function PitchArsenalPanel({
             ))}
           </div>
           <ul className="pitch-flow-legend" aria-label="구종과 경로 범례">
-            {[...colors].map(([pitch, color]) => (
-              <li
-                key={JSON.stringify(pitch)}
-                className={pitch === selectedPitch ? "pitch-flow-highlight" : undefined}
-              >
-                <i style={{ background: color }} aria-hidden="true" />
-                {pitch ?? "구종 미상"}
-              </li>
-            ))}
+            {order
+              .sort([...colors], ([pitch]) => pitch)
+              .map(([pitch, color]) => (
+                <li
+                  key={JSON.stringify(pitch)}
+                  className={pitch === selectedPitch ? "pitch-flow-highlight" : undefined}
+                >
+                  <i style={{ background: color }} aria-hidden="true" />
+                  {pitch ?? "구종 미상"}
+                </li>
+              ))}
             {(
               [
                 ["ball", "볼"],
