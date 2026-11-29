@@ -78,6 +78,13 @@ export {
   summarizePlayerSplits,
   summarizeBattingResults,
 } from "./player-statistics.js";
+export {
+  battingValuePerOpportunity,
+  regularSeasonBattingWeights,
+  relativeBattingValue,
+  relativePitchingValue,
+  type BattingValueReference,
+} from "./relative-batting-value.js";
 export { observedPitchLocation } from "./pitch-location.js";
 export { comparePitchLocations } from "./pitch-location-comparison.js";
 export {

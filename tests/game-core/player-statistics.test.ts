@@ -1,6 +1,54 @@
 import { expect, it } from "vitest";
-import { battingStatistics, pitchingStatistics, summarizePlayerSplits } from "@kbo/game-core";
+import {
+  battingStatistics,
+  battingValuePerOpportunity,
+  pitchingStatistics,
+  relativeBattingValue,
+  relativePitchingValue,
+  summarizePlayerSplits,
+} from "@kbo/game-core";
 import { battingTotals, pitchingTotals } from "../helpers/player-statistics.js";
+
+it("centers the RE-weighted batting rate on zero and distinguishes empty samples from outs", () => {
+  const weights = [1, 2, 3, 4, 5, 6] as const;
+  const row = {
+    ...battingTotals,
+    atBats: 10,
+    hits: 4,
+    doubles: 1,
+    triples: 1,
+    homeRuns: 1,
+    walks: 3,
+    intentionalWalks: 2,
+    hitByPitch: 1,
+    sacrificeFlies: 1,
+    sacrificeBunts: 2,
+  };
+  expect(battingValuePerOpportunity(row, weights)).toBe(21 / 13);
+  expect(relativeBattingValue(row, { weights, leagueRate: 21 / 13 })).toBe(0);
+  expect(relativeBattingValue(row, { weights, leagueRate: 21 / 26 })).toBe(100);
+  expect(relativeBattingValue(row, undefined)).toBeNull();
+  expect(relativePitchingValue(row, { weights, leagueRate: 21 / 13 })).toBe(0);
+  expect(relativePitchingValue(row, { weights, leagueRate: 21 / 26 })).toBe(-100);
+
+  const noReach = {
+    ...row,
+    hits: 0,
+    doubles: 0,
+    triples: 0,
+    homeRuns: 0,
+    walks: 2,
+    hitByPitch: 0,
+    sacrificeFlies: 0,
+  };
+  const reference = { weights, leagueRate: 1 };
+  expect(relativeBattingValue(noReach, reference)).toBe(-100);
+  expect(relativeBattingValue({ ...noReach, atBats: 0 }, reference)).toBeNull();
+  expect(relativePitchingValue(noReach, reference)).toBe(100);
+  expect(relativePitchingValue({ ...noReach, atBats: 0 }, reference)).toBeNull();
+  expect(relativePitchingValue(undefined, reference)).toBeNull();
+});
+
 it("counts intentional walks and sacrifices in their proper split denominators", () => {
   const rows = summarizePlayerSplits(
     ["L", "R", "unknown"],

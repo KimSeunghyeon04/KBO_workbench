@@ -44,6 +44,7 @@ const battingRows = [2025, 2024].map((season) =>
     ...withoutIdentity(battingTotals),
     season,
     teams: season === 2025 ? ["원정", "다른 팀"] : ["원정"],
+    relativeBattingValue: season === 2025 ? -12.5 : null,
   }),
 );
 const pitchingRows = [2025, 2024].map((season) =>
@@ -51,6 +52,7 @@ const pitchingRows = [2025, 2024].map((season) =>
     ...withoutIdentity(pitchingTotals),
     season,
     teams: ["홈"],
+    relativePitchingValue: season === 2025 ? 15 : null,
   }),
 );
 const path = "/api/v2/analysis/statistics/player-seasons";
@@ -205,6 +207,7 @@ it("shows the newest season first and combines an in-season transfer into a sing
     "출루율",
     "장타율",
     "OPS",
+    "상대 타격가치",
   ]);
   expect(table.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["2025", "2024"]);
   const transfer = within(table.getAllByRole("row")[1] ?? screen.getByRole("table"));
@@ -217,7 +220,11 @@ it("shows the newest season first and combines an in-season transfer into a sing
     "0.500",
     "1.200",
     "1.700",
+    "-12.5%",
   ]);
+  expect(
+    within(table.getAllByRole("row")[2] ?? screen.getByRole("table")).getByText("—"),
+  ).toBeTruthy();
   expect(table.queryByRole("button")).toBeNull();
   expect(screen.queryByText("상세 기록", { exact: true })).toBeNull();
   expect(annualRequests(fetch)).toEqual([{ player: "naver:a1", competition: "regular" }]);
@@ -242,6 +249,7 @@ it("opens an existing date-scoped link for the requested player and preserves in
     "8",
     "2",
     "—",
+    "—",
     "1/2",
   ]);
   expect(screen.getByText(/자책점이 미확인된 경기가 있으면 평균자책점은 —/)).toBeTruthy();
@@ -265,6 +273,15 @@ it("opens an existing date-scoped link for the requested player and preserves in
   fireEvent.click(toggle);
   expect(screen.getByLabelText("분석 시작일")).toHaveProperty("value", "2024-04-01");
   expect(annualRequests(fetch)).toHaveLength(1);
+});
+
+it("shows signed relative pitching value in regular-season basic records", async () => {
+  mockRecords({ batting: [] });
+  show("season=2025&playerRole=pitcher&pitcher=hp1");
+  const table = within(await screen.findByRole("table", { name: "연도별 투구 성적" }));
+  expect(table.getByRole("columnheader", { name: "상대 피타격가치" })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "+15.0%" })).toBeTruthy();
+  expect(screen.getByText(/평균보다 타격가치를 10% 낮게 허용/)).toBeTruthy();
 });
 
 it.each(["pitcher", "batter"] as const)(

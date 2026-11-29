@@ -24,24 +24,30 @@ it("explains computed G and unrounded OPS in the full league batting table", () 
     intentionalWalks: 0,
     hitByPitch: 0,
     sacrificeFlies: 0,
+    relativeBattingValue: 9.09,
   });
   render(createElement(BattingTable, { rows: [row], view: "full" }));
   const table = within(screen.getByRole("table", { name: "타격 성적" }));
   expect(table.getByRole("columnheader", { name: "경기", exact: true })).toBeTruthy();
   expect(table.getAllByRole("cell", { name: "0.333", exact: true })).toHaveLength(3);
   expect(table.getByRole("cell", { name: "0.667", exact: true })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "+9.1%", exact: true })).toBeTruthy();
   expect(screen.getByText(/무타석·무득점 출전은 빠질 수 있어/)).toBeTruthy();
   expect(screen.getByText(/OPS는 반올림 전 OBP와 SLG를 더한 뒤/)).toBeTruthy();
 });
 
 it("keeps incomplete ERA separate from G's participation limit", () => {
   render(
-    createElement(PitchingTable, { rows: [pitchingStatistics(pitchingTotals)], view: "full" }),
+    createElement(PitchingTable, {
+      rows: [{ ...pitchingStatistics(pitchingTotals), relativePitchingValue: 0 }],
+      view: "full",
+    }),
   );
   const table = within(screen.getByRole("table", { name: "투구 성적" }));
   expect(table.getByRole("cell", { name: "—", exact: true })).toBeTruthy();
   expect(table.getByRole("cell", { name: "1/2", exact: true })).toBeTruthy();
   expect(table.getByRole("cell", { name: "3.00", exact: true })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "0.0%", exact: true })).toBeTruthy();
   expect(screen.getByText(/투구 등 실적이 없는 등판은 빠질 수/)).toBeTruthy();
   expect(screen.getByText(/자책점 미확인 경기가 있으면 전체 ERA는 —/)).toBeTruthy();
 });

@@ -71,6 +71,7 @@ export function PlayerStatisticsPage() {
     kind === "batting"
       ? ([
           ["ops", "OPS"],
+          ["relativeBattingValue", "상대 타격가치"],
           ["avg", "타율"],
           ["plateAppearances", "타석"],
           ["homeRuns", "홈런"],
@@ -78,6 +79,7 @@ export function PlayerStatisticsPage() {
       : ([
           ["kMinusBbRate", "K−BB%"],
           ["era", "ERA"],
+          ["relativePitchingValue", "상대 피타격가치"],
           ["battersFaced", "상대 타자"],
           ["outsRecorded", "이닝"],
         ] as const);

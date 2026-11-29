@@ -47,9 +47,14 @@ import {
 } from "@kbo/contracts";
 import {
   battingStatistics,
+  battingValuePerOpportunity,
   pitchingStatistics,
+  regularSeasonBattingWeights,
+  relativeBattingValue,
+  relativePitchingValue,
   summarizeBattingResults,
   summarizePlayerSplits,
+  type BattingValueReference,
 } from "@kbo/game-core";
 import { effectiveBattingSideSql, lastPitchesCteSql } from "./analysis-pitch-input.js";
 import { readGamePitcherHands, type ResolvePitcherHand } from "./pitcher-hands.js";
@@ -102,6 +107,102 @@ const battingTotalsSql = `count(DISTINCT game_id)::integer AS games,
     sum(intentional_walks)::integer AS "intentionalWalks",sum(hit_by_pitch)::integer AS "hitByPitch",
     sum(strikeouts)::integer AS strikeouts,sum(sacrifice_flies)::integer AS "sacrificeFlies",
     sum(sacrifice_bunts)::integer AS "sacrificeBunts",sum(runs)::integer AS runs`;
+const battingValueLeagueRows = Type.Array(
+  Type.Object(
+    { season: Type.Integer(), ...LeagueBattingTotalsSchema.properties },
+    { additionalProperties: false },
+  ),
+);
+
+async function readBattingValueReferences(client: PoolClient, seasons: readonly number[]) {
+  const supported = [...new Set(seasons)].filter(
+    (season) => regularSeasonBattingWeights(season) !== undefined,
+  );
+  const references = new Map<number, BattingValueReference>();
+  if (supported.length === 0) return references;
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT r.season,${battingTotalsSql}
+     FROM analytics.current_player_game_batting f
+     JOIN analytics.current_analysis_games r USING(game_id,revision)
+     WHERE r.season=ANY($1::integer[]) AND r.competition='regular'
+     GROUP BY r.season`,
+    [supported],
+  );
+  for (const row of Value.Decode(battingValueLeagueRows, rows)) {
+    const weights = regularSeasonBattingWeights(row.season);
+    if (weights === undefined) continue;
+    const leagueRate = battingValuePerOpportunity(row, weights);
+    if (leagueRate !== null && leagueRate > 0) references.set(row.season, { weights, leagueRate });
+  }
+  return references;
+}
+
+const opposingBattingTotals = Type.Pick(LeagueBattingTotalsSchema, [
+  "atBats",
+  "hits",
+  "doubles",
+  "triples",
+  "homeRuns",
+  "walks",
+  "intentionalWalks",
+  "hitByPitch",
+  "sacrificeFlies",
+]);
+const opposingBattingTotalsSql = `
+  count(*) FILTER (WHERE f.counts_as_at_bat)::integer AS "atBats",
+  count(*) FILTER (WHERE f.result IN ('single','double','triple','home_run'))::integer AS hits,
+  count(*) FILTER (WHERE f.result='double')::integer AS doubles,
+  count(*) FILTER (WHERE f.result='triple')::integer AS triples,
+  count(*) FILTER (WHERE f.result='home_run')::integer AS "homeRuns",
+  count(*) FILTER (WHERE f.result IN ('walk','intentional_walk'))::integer AS walks,
+  count(*) FILTER (WHERE f.result='intentional_walk')::integer AS "intentionalWalks",
+  count(*) FILTER (WHERE f.result='hit_by_pitch')::integer AS "hitByPitch",
+  count(*) FILTER (WHERE f.result='sacrifice_fly')::integer AS "sacrificeFlies"`;
+const opposingBattingFactsSql = `FROM analytics.current_plate_appearances f
+  JOIN analytics.current_analysis_games r USING(game_id,revision)`;
+const officialPitchingAppearance =
+  "f.completed AND f.counts_as_batter_faced AND f.pitcher_id IS NOT NULL";
+const seasonOpposingBattingRows = Type.Array(
+  Type.Object(
+    { season: Type.Integer(), ...opposingBattingTotals.properties },
+    { additionalProperties: false },
+  ),
+);
+const rankingOpposingBattingRows = Type.Array(
+  Type.Object(
+    { identity: Type.String(), teamId: Type.String(), ...opposingBattingTotals.properties },
+    { additionalProperties: false },
+  ),
+);
+const rankingOpposingBattingSql = `WITH totals AS (
+  SELECT CASE WHEN $5='player' THEN f.pitcher_identity_key ELSE t.team_identity_key END AS identity,
+    t.team_id AS "teamId",${opposingBattingTotalsSql}
+  ${opposingBattingFactsSql}
+  JOIN workbench.game_team_snapshots t ON t.game_id=f.game_id AND t.revision=f.revision
+    AND t.side=CASE WHEN f.half='top' THEN 'home' ELSE 'away' END
+  WHERE ${ANALYSIS_GAME_WHERE} AND ${officialPitchingAppearance}
+    AND ($6::text IS NULL OR f.pitcher_id=$6)
+  GROUP BY 1,t.team_id
+) SELECT * FROM totals ORDER BY identity COLLATE "C","teamId" COLLATE "C"`;
+
+async function readSeasonOpposingBatting(
+  client: PoolClient,
+  parameters: readonly (string | number | null)[],
+  bySource: boolean,
+  seasons: readonly number[],
+) {
+  if (seasons.length === 0) return new Map<number, typeof opposingBattingTotals.static>();
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT r.season,${opposingBattingTotalsSql}
+     ${opposingBattingFactsSql}
+     WHERE ${OPTIONAL_SEASON_ANALYSIS_GAME_WHERE} AND ${officialPitchingAppearance}
+       AND ${selectedStatPlayer(bySource, "pitcher")} AND r.season=ANY($6::integer[])
+     GROUP BY r.season`,
+    [...parameters, seasons],
+  );
+  return new Map(Value.Decode(seasonOpposingBattingRows, rows).map((row) => [row.season, row]));
+}
+
 const pitchingGameTotalsSql = `sum(batters_faced) AS bf,sum(outs_recorded) AS outs,sum(hits) AS hits,sum(runs) AS runs,
     sum(walks) AS walks,sum(intentional_walks) AS ibb,sum(hit_by_pitch) AS hbp,sum(strikeouts) AS so,
     sum(pitches) AS pitches,sum(strikes) AS strikes,
@@ -419,42 +520,71 @@ export class PlayerStatisticsRepository {
     if (season === undefined && (options.dateFrom !== undefined || options.dateTo !== undefined))
       throw new InvalidAnalysisScopeError("기간을 지정하려면 시즌을 함께 지정해야 합니다.");
     const scope = season === undefined ? null : resolveAnalysisScope({ season, ...options });
+    const competition = options.competition ?? defaultAnalysisCompetition;
     const parameters = [
       scope?.season ?? null,
-      options.competition ?? defaultAnalysisCompetition,
+      competition,
       scope?.dateFrom ?? null,
       scope?.dateTo ?? null,
       player,
     ];
     const bySource = sourceRole !== undefined;
-    const { batting, pitching } = await withAnalysisSnapshot(this.pool, async (client) => ({
-      batting:
-        sourceRole === "pitcher"
-          ? []
-          : (
-              await client.query<Record<string, unknown>>(
-                playerSeasonSql("batting", bySource),
-                parameters,
+    const { batting, pitching, battingReferences, pitchingAllowed } = await withAnalysisSnapshot(
+      this.pool,
+      async (client) => {
+        const batting =
+          sourceRole === "pitcher"
+            ? []
+            : Value.Decode(
+                Type.Array(PlayerSeasonBattingTotalsSchema),
+                (
+                  await client.query<Record<string, unknown>>(
+                    playerSeasonSql("batting", bySource),
+                    parameters,
+                  )
+                ).rows,
+              );
+        const pitching =
+          sourceRole === "batter"
+            ? []
+            : Value.Decode(
+                Type.Array(PlayerSeasonPitchingTotalsSchema),
+                (
+                  await client.query<Record<string, unknown>>(
+                    playerSeasonSql("pitching", bySource),
+                    parameters,
+                  )
+                ).rows,
+              );
+        const battingReferences =
+          competition === "regular"
+            ? await readBattingValueReferences(
+                client,
+                [...batting, ...pitching].map((row) => row.season),
               )
-            ).rows,
-      pitching:
-        sourceRole === "batter"
-          ? []
-          : (
-              await client.query<Record<string, unknown>>(
-                playerSeasonSql("pitching", bySource),
-                parameters,
-              )
-            ).rows,
-    }));
+            : undefined;
+        const pitchingAllowed = await readSeasonOpposingBatting(
+          client,
+          parameters,
+          bySource,
+          pitching.flatMap(({ season: year }) => (battingReferences?.has(year) ? [year] : [])),
+        );
+        return { batting, pitching, battingReferences, pitchingAllowed };
+      },
+    );
     return {
       query,
-      batting: Value.Decode(Type.Array(PlayerSeasonBattingTotalsSchema), batting).map((row) =>
-        battingStatistics(row),
-      ),
-      pitching: Value.Decode(Type.Array(PlayerSeasonPitchingTotalsSchema), pitching).map((row) =>
-        pitchingStatistics(row),
-      ),
+      batting: batting.map((row) => ({
+        ...battingStatistics(row),
+        relativeBattingValue: relativeBattingValue(row, battingReferences?.get(row.season)),
+      })),
+      pitching: pitching.map((row) => ({
+        ...pitchingStatistics(row),
+        relativePitchingValue: relativePitchingValue(
+          pitchingAllowed.get(row.season),
+          battingReferences?.get(row.season),
+        ),
+      })),
     };
   }
   public readSourceHash(input: AnalysisScopeQuery) {
@@ -462,11 +592,11 @@ export class PlayerStatisticsRepository {
   }
   public async battingWithManifest(input: BattingStatisticsQuery) {
     const query = Value.Decode(BattingStatisticsQuerySchema, input);
-    return this.battingResponse(query, await this.read(query, battingSql));
+    return this.battingResponse(query, await this.read(query, "batting"));
   }
   public async pitchingWithManifest(input: PitchingStatisticsQuery) {
     const query = Value.Decode(PitchingStatisticsQuerySchema, input);
-    return this.pitchingResponse(query, await this.read(query, pitchingSql));
+    return this.pitchingResponse(query, await this.read(query, "pitching"));
   }
   public async compareBatting(
     first: AnalysisScopeQuery,
@@ -514,17 +644,27 @@ export class PlayerStatisticsRepository {
   }
   private battingResponse(
     query: BattingStatisticsQuery,
-    { manifest, ...snapshot }: Awaited<ReturnType<PlayerStatisticsRepository["readRows"]>>,
+    {
+      manifest,
+      battingReference,
+      scope,
+      sourceHash,
+      rows: totals,
+    }: Awaited<ReturnType<PlayerStatisticsRepository["readRows"]>>,
   ) {
     const { group = "player", sort = "ops", minPA = 0, page = 1, limit = 50 } = query;
-    const rows = Value.Decode(Type.Array(BattingStatisticsTotalsSchema), snapshot.rows)
-      .map(battingStatistics)
+    const rows = Value.Decode(Type.Array(BattingStatisticsTotalsSchema), totals)
+      .map((row) => ({
+        ...battingStatistics(row),
+        relativeBattingValue: relativeBattingValue(row, battingReference),
+      }))
       .filter((r) => r.plateAppearances >= minPA);
     rows.sort((a, b) => compareMetric(a[sort], b[sort], false) || compareIdentity(a, b));
     const response = Value.Decode(BattingStatisticsResponseSchema, {
       kind: "batting",
       query,
-      ...snapshot,
+      scope,
+      sourceHash,
       rows: rows.slice((page - 1) * limit, page * limit),
       group,
       total: rows.length,
@@ -535,17 +675,32 @@ export class PlayerStatisticsRepository {
   }
   private pitchingResponse(
     query: PitchingStatisticsQuery,
-    { manifest, ...snapshot }: Awaited<ReturnType<PlayerStatisticsRepository["readRows"]>>,
+    {
+      manifest,
+      scope,
+      sourceHash,
+      rows: totals,
+      battingReference,
+      pitchingAllowed,
+    }: Awaited<ReturnType<PlayerStatisticsRepository["readRows"]>>,
   ) {
     const { group = "player", sort = "kMinusBbRate", minBF = 0, page = 1, limit = 50 } = query;
-    const rows = Value.Decode(Type.Array(PitchingStatisticsTotalsSchema), snapshot.rows)
-      .map(pitchingStatistics)
+    const allowedByTeam = new Map(pitchingAllowed.map((row) => [statisticsIdentityKey(row), row]));
+    const rows = Value.Decode(Type.Array(PitchingStatisticsTotalsSchema), totals)
+      .map((row) => ({
+        ...pitchingStatistics(row),
+        relativePitchingValue: relativePitchingValue(
+          allowedByTeam.get(statisticsIdentityKey(row)),
+          battingReference,
+        ),
+      }))
       .filter((r) => r.battersFaced >= minBF);
     rows.sort((a, b) => compareMetric(a[sort], b[sort], sort === "era") || compareIdentity(a, b));
     const response = Value.Decode(PitchingStatisticsResponseSchema, {
       kind: "pitching",
       query,
-      ...snapshot,
+      scope,
+      sourceHash,
       rows: rows.slice((page - 1) * limit, page * limit),
       group,
       total: rows.length,
@@ -554,7 +709,10 @@ export class PlayerStatisticsRepository {
     });
     return { sourceHash: manifest, response };
   }
-  private read(input: BattingStatisticsQuery | PitchingStatisticsQuery, sql: string) {
+  private read(
+    input: BattingStatisticsQuery | PitchingStatisticsQuery,
+    valueRole: "batting" | "pitching",
+  ) {
     const { group = "player", playerId, season, competition, dateFrom, dateTo } = input;
     if (group === "team" && playerId !== undefined)
       throw new InvalidAnalysisScopeError("팀 합계 조회에는 선수 조건을 함께 사용할 수 없습니다.");
@@ -567,8 +725,9 @@ export class PlayerStatisticsRepository {
       },
       "regular",
     );
+    const sql = valueRole === "batting" ? battingSql : pitchingSql;
     return withAnalysisReadSnapshot(this.pool, (snapshot) =>
-      this.readRows(snapshot, scope, group, sql, playerId),
+      this.readRows(snapshot, scope, group, sql, playerId, valueRole),
     );
   }
   private async readRows(
@@ -577,13 +736,31 @@ export class PlayerStatisticsRepository {
     group: "player" | "team",
     sql: string,
     playerId: string | undefined,
+    valueRole?: "batting" | "pitching",
   ) {
     const manifest = await snapshot.sourceHash(scope);
-    const result = await snapshot.client.query<Record<string, unknown>>(sql, [
-      ...analysisScopeParameters(scope),
-      group,
-      playerId ?? null,
-    ]);
+    const parameters = [...analysisScopeParameters(scope), group, playerId ?? null];
+    const result = await snapshot.client.query<Record<string, unknown>>(sql, parameters);
+    const battingReference =
+      valueRole !== undefined && scope.competition === "regular" && result.rows.length > 0
+        ? (await readBattingValueReferences(snapshot.client, [scope.season])).get(scope.season)
+        : undefined;
+    const referenceManifest =
+      battingReference === undefined
+        ? undefined
+        : await snapshot.sourceHash({ ...scope, dateFrom: null, dateTo: null });
+    const pitchingAllowed =
+      battingReference !== undefined && valueRole === "pitching"
+        ? Value.Decode(
+            rankingOpposingBattingRows,
+            (
+              await snapshot.client.query<Record<string, unknown>>(
+                rankingOpposingBattingSql,
+                parameters,
+              )
+            ).rows,
+          )
+        : [];
     const sourceHash = createHash("sha256")
       .update(
         canonicalStringify({
@@ -591,22 +768,27 @@ export class PlayerStatisticsRepository {
           manifest,
           group,
           ...(playerId === undefined ? {} : { playerId }),
+          ...(battingReference === undefined ? {} : { battingReference, referenceManifest }),
+          ...(pitchingAllowed.length === 0 ? {} : { pitchingAllowed }),
           rows: result.rows,
         }),
       )
       .digest("hex");
     await snapshot.release();
-    return { scope, sourceHash, rows: result.rows, manifest };
+    return { scope, sourceHash, rows: result.rows, manifest, battingReference, pitchingAllowed };
   }
 }
 function compareMetric(a: number | null, b: number | null, ascending: boolean) {
   return a === b ? 0 : a === null ? 1 : b === null ? -1 : ascending ? a - b : b - a;
 }
+function statisticsIdentityKey(row: { identity: string; teamId: string }) {
+  return canonicalStringify([row.identity, row.teamId]);
+}
 function compareIdentity(
   a: { identity: string; teamId: string },
   b: { identity: string; teamId: string },
 ) {
-  const x = canonicalStringify([a.identity, a.teamId]),
-    y = canonicalStringify([b.identity, b.teamId]);
+  const x = statisticsIdentityKey(a),
+    y = statisticsIdentityKey(b);
   return x < y ? -1 : x > y ? 1 : 0;
 }

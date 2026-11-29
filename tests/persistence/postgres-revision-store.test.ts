@@ -1270,6 +1270,69 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
       { bucket: "R", plateAppearances: 0 },
       { bucket: "unknown", plateAppearances: 3, atBats: 3, hits: 1 },
     ]);
+
+    expect(batting.batting[0]?.relativeBattingValue).toBeNull();
+    expect(pitching.pitching[0]?.relativePitchingValue).toBeNull();
+    await new GameCompetitionRepository(pool).adopt(
+      competitionFixture(2025, [
+        {
+          sourceGameId: original.source.sourceGameId,
+          gameDate: original.metadata.gameDate,
+          competition: "regular",
+        },
+        {
+          sourceGameId: "annual-statistics-2025-01",
+          gameDate: "2025-07-01",
+          competition: "regular",
+        },
+      ]),
+    );
+    const regular = { season: 2025, competition: "regular" } as const;
+    const full = await repository.playerSeasons({ player: "naver:a1", ...regular });
+    expect(full.batting).toMatchObject([{ atBats: 2, homeRuns: 1, relativeBattingValue: 0 }]);
+    const selected = { ...regular, dateFrom: "2025-07-01" };
+    const selectedPlayer = await repository.playerSeasons({ player: "naver:a1", ...selected });
+    expect(selectedPlayer.batting).toMatchObject([{ atBats: 1, relativeBattingValue: 100 }]);
+    const selectedRanking = await repository.batting({ ...selected, playerId: "a1", minPA: 1 });
+    expect(selectedRanking.rows).toMatchObject([{ teamId: "NEW_AWAY", relativeBattingValue: 100 }]);
+    const teams = await repository.batting({
+      ...regular,
+      group: "team",
+      sort: "relativeBattingValue",
+    });
+    expect(teams.rows).toMatchObject([
+      { teamId: "NEW_AWAY", relativeBattingValue: 100 },
+      { teamId: "AWAY", relativeBattingValue: -100 },
+    ]);
+    const fullPitching = await repository.playerSeasons({ player: "naver:hp1", ...regular });
+    expect(fullPitching.pitching).toMatchObject([{ battersFaced: 2, relativePitchingValue: 0 }]);
+    const selectedPitching = await repository.playerSeasons({
+      player: "hp1",
+      sourceRole: "pitcher",
+      ...selected,
+    });
+    expect(selectedPitching.pitching).toMatchObject([
+      { battersFaced: 1, relativePitchingValue: -100 },
+    ]);
+    const rankedPitchers = await repository.pitching({
+      ...regular,
+      playerId: "hp1",
+      minBF: 1,
+      sort: "relativePitchingValue",
+    });
+    expect(
+      rankedPitchers.rows.map(({ teamId, relativePitchingValue }) => [
+        teamId,
+        relativePitchingValue,
+      ]),
+    ).toEqual([
+      ["HOME", 100],
+      ["NEW_HOME", -100],
+    ]);
+    const selectedPitchingTeams = await repository.pitching({ ...selected, group: "team" });
+    expect(selectedPitchingTeams.rows).toMatchObject([
+      { teamId: "NEW_HOME", relativePitchingValue: -100 },
+    ]);
   });
 
   it("uses the bases before the result and weights the league line by recorded opportunities", async () => {

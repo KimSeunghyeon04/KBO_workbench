@@ -1361,7 +1361,9 @@ try {
     ["http://localhost/analysis/models", "table"],
     ["http://localhost/analysis/park-environment?season=2024&competition=unknown", ".park-rate-chart"],
     ["http://localhost/analysis/statistics?season=2024&competition=unknown", "table"],
+    ["http://localhost/analysis/statistics?season=2024&competition=regular&sort=relativeBattingValue", "table"],
     ["http://localhost/analysis/statistics?season=2024&competition=unknown&kind=pitching", "table"],
+    ["http://localhost/analysis/statistics?season=2024&competition=regular&kind=pitching&sort=relativePitchingValue", "table"],
     ["http://localhost/analysis/pitch-location?season=2024&competition=unknown", "table:visible"],
     ["http://localhost/analysis/batter-profile?season=2024&competition=unknown", ".batter-course-figure .outcome-zone-grid"],
     ["http://localhost/analysis/pitcher-changes?season=2024&competition=unknown", ".pitch-change-summary"],
@@ -1418,10 +1420,33 @@ try {
       await page.locator(".batter-course-breakdown > summary").click();
     }
     if (url.includes("/analysis/statistics")) {
-      if (await page.locator("table thead th").count() !== 10) throw new Error("Statistics summary columns are missing.");
+      const batting = !url.includes("kind=pitching");
+      const summaryColumns = 11;
+      const valueSort = batting ? "relativeBattingValue" : "relativePitchingValue";
+      if (await page.locator("table thead th").count() !== summaryColumns) throw new Error("Statistics summary columns are missing.");
+      await page.locator(`select option[value="${valueSort}"]`).waitFor({ state: "attached" });
       await page.locator(".statistics-detail-toggle input").check();
-      if (await page.locator("table thead th").count() <= 10) throw new Error("Detailed statistics are missing.");
+      if (await page.locator("table thead th").count() <= summaryColumns) throw new Error("Detailed statistics are missing.");
       await page.locator(".statistics-detail-toggle input").uncheck();
+      if (url.includes(`sort=${valueSort}`)) {
+        const header = page.locator('table thead th[aria-sort="descending"]');
+        const statisticLabel = await header.innerText();
+        const position = await header.evaluate((cell) => cell.cellIndex + 1);
+        const first = page.locator("table tbody tr").first();
+        if (!/^[+-]?\d+\.\d%$/.test(await first.locator(`td:nth-child(${position})`).innerText())) {
+          throw new Error("Sorted regular-season relative value is missing.");
+        }
+        await first.getByRole("link").click();
+        const annual = page.locator(".player-season-records table").filter({
+          has: page.getByRole("columnheader", { name: statisticLabel, exact: true }),
+        });
+        await annual.getByText(/^[+-]?\d+\.\d%$/).first().waitFor();
+        await page.setViewportSize({ width: 390, height: 844 });
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) {
+          throw new Error("Season records caused horizontal page overflow.");
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+      }
     }
     if (url.includes("pitch-sequences")) {
       await page.locator(".sequence-group-header select").selectOption({ index: 1 });

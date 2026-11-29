@@ -1,5 +1,11 @@
 import type { PlayerSeasonStatisticsResponse } from "@kbo/contracts";
-import { formatInnings, formatStatNumber } from "./statistics-format";
+import {
+  formatInnings,
+  formatRelativeBattingValue,
+  formatStatNumber,
+  relativeBattingValueNote,
+  relativePitchingValueNote,
+} from "./statistics-format";
 import { PlayerRecordTable } from "./player-record-table";
 
 function SeasonTable({
@@ -40,7 +46,7 @@ export function PlayerSeasonRecords({
           {both && <h2>타격</h2>}
           <SeasonTable
             label="연도별 타격 성적"
-            columns={["경기", "타석", "홈런", "타율", "출루율", "장타율", "OPS"]}
+            columns={["경기", "타석", "홈런", "타율", "출루율", "장타율", "OPS", "상대 타격가치"]}
             rows={batting.map((row) => ({
               season: row.season,
               teams: row.teams,
@@ -52,9 +58,11 @@ export function PlayerSeasonRecords({
                 formatStatNumber(row.obp),
                 formatStatNumber(row.slg),
                 formatStatNumber(row.ops),
+                formatRelativeBattingValue(row.relativeBattingValue),
               ],
             }))}
           />
+          <p className="analysis-caption">{relativeBattingValueNote}</p>
         </section>
       )}
       {pitching.length > 0 && (
@@ -69,6 +77,7 @@ export function PlayerSeasonRecords({
               "삼진",
               "볼넷",
               "평균자책점",
+              "상대 피타격가치",
               "자책점 확인 경기",
             ]}
             rows={pitching.map((row) => ({
@@ -81,10 +90,12 @@ export function PlayerSeasonRecords({
                 row.strikeouts,
                 row.walks,
                 formatStatNumber(row.era, 2),
+                formatRelativeBattingValue(row.relativePitchingValue),
                 `${row.knownErGames}/${row.games}`,
               ],
             }))}
           />
+          <p className="analysis-caption">{relativePitchingValueNote}</p>
           {pitching.some((row) => row.knownErGames < row.games) && (
             <p className="analysis-caption">
               자책점이 미확인된 경기가 있으면 평균자책점은 —입니다.

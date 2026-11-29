@@ -18,6 +18,7 @@ export const BattingStatisticsQuerySchema = Type.Object(
     sort: Type.Optional(
       Type.Union([
         Type.Literal("ops"),
+        Type.Literal("relativeBattingValue"),
         Type.Literal("avg"),
         Type.Literal("plateAppearances"),
         Type.Literal("homeRuns"),
@@ -33,6 +34,7 @@ export const PitchingStatisticsQuerySchema = Type.Object(
     sort: Type.Optional(
       Type.Union([
         Type.Literal("era"),
+        Type.Literal("relativePitchingValue"),
         Type.Literal("kMinusBbRate"),
         Type.Literal("battersFaced"),
         Type.Literal("outsRecorded"),
@@ -123,11 +125,19 @@ export const PlayerSeasonPitchingTotalsSchema = Type.Object(
   strict,
 );
 const playerSeasonBattingRow = Type.Object(
-  { ...PlayerSeasonBattingTotalsSchema.properties, ...battingRates },
+  {
+    ...PlayerSeasonBattingTotalsSchema.properties,
+    ...battingRates,
+    relativeBattingValue: nullable,
+  },
   strict,
 );
 const playerSeasonPitchingRow = Type.Object(
-  { ...PlayerSeasonPitchingTotalsSchema.properties, ...pitchingRates },
+  {
+    ...PlayerSeasonPitchingTotalsSchema.properties,
+    ...pitchingRates,
+    relativePitchingValue: nullable,
+  },
   strict,
 );
 export const PlayerSeasonStatisticsQuerySchema = Type.Object(
@@ -316,7 +326,13 @@ export const BattingStatisticsResponseSchema = Type.Object(
     ...envelope,
     kind: Type.Literal("batting"),
     query: BattingStatisticsQuerySchema,
-    rows: Type.Array(BattingStatisticsRowSchema, { maxItems: 200 }),
+    rows: Type.Array(
+      Type.Object(
+        { ...BattingStatisticsRowSchema.properties, relativeBattingValue: nullable },
+        strict,
+      ),
+      { maxItems: 200 },
+    ),
   },
   strict,
 );
@@ -325,7 +341,13 @@ export const PitchingStatisticsResponseSchema = Type.Object(
     ...envelope,
     kind: Type.Literal("pitching"),
     query: PitchingStatisticsQuerySchema,
-    rows: Type.Array(PitchingStatisticsRowSchema, { maxItems: 200 }),
+    rows: Type.Array(
+      Type.Object(
+        { ...PitchingStatisticsRowSchema.properties, relativePitchingValue: nullable },
+        strict,
+      ),
+      { maxItems: 200 },
+    ),
   },
   strict,
 );

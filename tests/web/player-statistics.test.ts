@@ -58,7 +58,11 @@ function statisticsFetch() {
         limit: 50,
         rows: empty
           ? []
-          : [pitch ? pitchingStatistics(pitchingTotals) : battingStatistics(battingTotals)],
+          : [
+              pitch
+                ? { ...pitchingStatistics(pitchingTotals), relativePitchingValue: 15 }
+                : { ...battingStatistics(battingTotals), relativeBattingValue: 9.09 },
+            ],
       }),
     );
   });
@@ -97,6 +101,7 @@ it("defaults new statistics to confirmed regular games and distinguishes incompl
   );
   const batting = await screen.findByRole("table", { name: "타격 성적" });
   expect(within(batting).getByText("1.700")).toBeTruthy();
+  expect(within(batting).getByText("+9.1%")).toBeTruthy();
   expect(fetch.mock.calls[0]?.[0]).toContain("competition=regular");
   expect(fetch.mock.calls[0]?.[0]).toContain("minPA=0");
   expect(within(batting).queryByRole("columnheader", { name: "2B" })).toBeNull();
@@ -104,11 +109,30 @@ it("defaults new statistics to confirmed regular games and distinguishes incompl
   fireEvent.click(screen.getByRole("checkbox", { name: "전체 세부 기록" }));
   expect(within(batting).getByRole("columnheader", { name: "2B" })).toBeTruthy();
   expect(fetch.mock.calls).toHaveLength(requests);
+  fireEvent.change(screen.getByLabelText("성적 정렬"), {
+    target: { value: "relativeBattingValue" },
+  });
+  await waitFor(() => {
+    expect(fetch.mock.lastCall?.[0]).toContain("sort=relativeBattingValue");
+    expect(
+      screen.getByRole("columnheader", { name: "상대 타격가치" }).getAttribute("aria-sort"),
+    ).toBe("descending");
+  });
   fireEvent.change(screen.getByLabelText("성적 종류"), { target: { value: "pitching" } });
   const pitching = await screen.findByRole("table", { name: "투구 성적" });
   expect(within(pitching).getByText("—")).toBeTruthy();
   expect(within(pitching).getByText("3.00")).toBeTruthy();
   expect(within(pitching).getByText("1/2")).toBeTruthy();
+  expect(within(pitching).getByText("+15.0%")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("성적 정렬"), {
+    target: { value: "relativePitchingValue" },
+  });
+  await waitFor(() => {
+    expect(fetch.mock.lastCall?.[0]).toContain("sort=relativePitchingValue");
+    expect(
+      screen.getByRole("columnheader", { name: "상대 피타격가치" }).getAttribute("aria-sort"),
+    ).toBe("descending");
+  });
 });
 
 function CurrentLocation() {
