@@ -1306,6 +1306,7 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     ]);
     const fullPitching = await repository.playerSeasons({ player: "naver:hp1", ...regular });
     expect(fullPitching.pitching).toMatchObject([{ battersFaced: 2, relativePitchingValue: 0 }]);
+    expect(fullPitching.pitching[0]?.fip).toBeNull();
     const selectedPitching = await repository.playerSeasons({
       player: "hp1",
       sourceRole: "pitcher",
@@ -1333,6 +1334,84 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     expect(selectedPitchingTeams.rows).toMatchObject([
       { teamId: "NEW_HOME", relativePitchingValue: -100 },
     ]);
+  });
+
+  it("uses the full regular-season ERA to calibrate FIP for a selected player and period", async () => {
+    const strikeout = pitchAnalysisFixture(2025);
+    const homeRun = parseStagingGameDocumentV2(
+      makeDocument([
+        { kind: "half_inning_start", payload: {} },
+        { kind: "batter_start", payload: { batterId: "a1", pitcherId: "hp1" } },
+        { kind: "pitch", payload: { call: "in_play" } },
+        { kind: "plate_result", payload: { result: "home_run", batterId: "a1", pitcherId: "hp1" } },
+        { kind: "batter_start", payload: { batterId: "a2", pitcherId: "hp1" } },
+        { kind: "pitch", payload: { call: "in_play" } },
+        {
+          kind: "plate_result",
+          payload: { result: "field_out", batterId: "a2", pitcherId: "hp1" },
+        },
+      ]),
+    );
+    const games = [
+      { document: strikeout, gameId: "fip-strikeout", date: "2025-06-01", er: 0, homeTeam: "HOME" },
+      { document: homeRun, gameId: "fip-homer", date: "2025-07-01", er: 1, homeTeam: "NEW_HOME" },
+    ] as const;
+    for (const { document, gameId, date, er, homeTeam } of games) {
+      await store.importRevision({
+        ...document,
+        source: { ...document.source, sourceGameId: gameId },
+        metadata: { ...document.metadata, gameId, season: 2025, gameDate: date },
+        teams: { ...document.teams, home: { teamId: homeTeam, name: homeTeam } },
+        rosters: { ...document.rosters, home: { ...document.rosters.home, teamId: homeTeam } },
+        officialRecords: {
+          batters: [],
+          pitchers: [
+            {
+              playerId: "hp1",
+              side: "home",
+              battersFaced: er + 1,
+              outsRecorded: 1,
+              hits: er,
+              runs: er,
+              earnedRuns: er,
+              walks: 0,
+              hitByPitch: 0,
+              strikeouts: 1 - er,
+            },
+          ],
+        },
+      });
+    }
+    await new GameCompetitionRepository(pool).adopt(
+      competitionFixture(
+        2025,
+        games.map(({ gameId, date }) => ({
+          sourceGameId: gameId,
+          gameDate: date,
+          competition: "regular",
+        })),
+      ),
+    );
+    const repository = new PlayerStatisticsRepository(pool);
+    const regular = { season: 2025, competition: "regular" } as const;
+    const seasons = await repository.playerSeasons({ ...regular, player: "naver:hp1" });
+    expect(seasons.pitching[0]?.era).toBe(13.5);
+    expect(seasons.pitching[0]?.fip).toBeCloseTo(13.5, 10);
+
+    const july = { ...regular, dateFrom: "2025-07-01" };
+    const selected = await repository.playerSeasons({
+      ...july,
+      player: "hp1",
+      sourceRole: "pitcher",
+    });
+    expect(selected.pitching[0]?.era).toBe(27);
+    expect(selected.pitching[0]?.fip).toBeCloseTo(36.8296665, 10);
+    const teams = await repository.pitching({ ...regular, group: "team", sort: "fip", limit: 1 });
+    expect(teams.total).toBe(2);
+    expect(teams.rows[0]?.teamId).toBe("HOME");
+    expect(teams.rows[0]?.fip).toBeCloseTo(-9.8296665, 10);
+    const rankedPlayer = await repository.pitching({ ...july, playerId: "hp1", minBF: 2 });
+    expect(rankedPlayer.rows[0]?.fip).toBeCloseTo(36.8296665, 10);
   });
 
   it("uses the bases before the result and weights the league line by recorded opportunities", async () => {

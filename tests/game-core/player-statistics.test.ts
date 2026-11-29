@@ -2,12 +2,42 @@ import { expect, it } from "vitest";
 import {
   battingStatistics,
   battingValuePerOpportunity,
+  pitchingFip,
   pitchingStatistics,
+  regularSeasonFipReference,
   relativeBattingValue,
   relativePitchingValue,
   summarizePlayerSplits,
 } from "@kbo/game-core";
 import { battingTotals, pitchingTotals } from "../helpers/player-statistics.js";
+
+it("puts FIP on the season ERA scale without losing fractional innings", () => {
+  const league = {
+    outsRecorded: 27,
+    homeRuns: 2,
+    walks: 0,
+    hitByPitch: 0,
+    strikeouts: 9,
+    earnedRuns: 4,
+  };
+  const reference = regularSeasonFipReference(2026, league);
+  expect(reference?.constant).toBeCloseTo(3.807592666667, 10);
+  expect(pitchingFip({ ...league, battersFaced: 32 }, 2, reference)).toBeCloseTo(4, 10);
+
+  const row = { battersFaced: 6, outsRecorded: 4, walks: 1, hitByPitch: 1, strikeouts: 1 };
+  expect(pitchingFip(row, 1, reference)).toBeCloseTo(16.894668166667, 10);
+  expect(pitchingFip({ ...row, outsRecorded: 0 }, 1, reference)).toBeNull();
+  expect(pitchingFip(row, undefined, reference)).toBeNull();
+  expect(
+    pitchingFip(
+      { battersFaced: 0, outsRecorded: 1, walks: 0, hitByPitch: 0, strikeouts: 0 },
+      undefined,
+      reference,
+    ),
+  ).toBeCloseTo(3.807592666667, 10);
+  expect(regularSeasonFipReference(2019, league)).toBeUndefined();
+  expect(regularSeasonFipReference(2026, { ...league, earnedRuns: null })).toBeUndefined();
+});
 
 it("centers the RE-weighted batting rate on zero and distinguishes empty samples from outs", () => {
   const weights = [1, 2, 3, 4, 5, 6] as const;

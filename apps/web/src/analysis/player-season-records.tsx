@@ -5,6 +5,7 @@ import {
   formatStatNumber,
   relativeBattingValueNote,
   relativePitchingValueNote,
+  fipNote,
 } from "./statistics-format";
 import { PlayerRecordTable } from "./player-record-table";
 
@@ -77,6 +78,7 @@ export function PlayerSeasonRecords({
               "삼진",
               "볼넷",
               "평균자책점",
+              "FIP",
               "상대 피타격가치",
               "자책점 확인 경기",
             ]}
@@ -90,12 +92,16 @@ export function PlayerSeasonRecords({
                 row.strikeouts,
                 row.walks,
                 formatStatNumber(row.era, 2),
+                formatStatNumber(row.fip, 2),
                 formatRelativeBattingValue(row.relativePitchingValue),
                 `${row.knownErGames}/${row.games}`,
               ],
             }))}
           />
           <p className="analysis-caption">{relativePitchingValueNote}</p>
+          {pitching.some((row) => row.fip !== null) && (
+            <p className="analysis-caption">{fipNote}</p>
+          )}
           {pitching.some((row) => row.knownErGames < row.games) && (
             <p className="analysis-caption">
               자책점이 미확인된 경기가 있으면 평균자책점은 —입니다.

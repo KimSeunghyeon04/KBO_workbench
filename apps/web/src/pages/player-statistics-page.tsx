@@ -79,6 +79,7 @@ export function PlayerStatisticsPage() {
       : ([
           ["kMinusBbRate", "K−BB%"],
           ["era", "ERA"],
+          ["fip", "FIP"],
           ["relativePitchingValue", "상대 피타격가치"],
           ["battersFaced", "상대 타자"],
           ["outsRecorded", "이닝"],

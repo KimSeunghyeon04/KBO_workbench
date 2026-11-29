@@ -60,7 +60,7 @@ function statisticsFetch() {
           ? []
           : [
               pitch
-                ? { ...pitchingStatistics(pitchingTotals), relativePitchingValue: 15 }
+                ? { ...pitchingStatistics(pitchingTotals), fip: 2.54, relativePitchingValue: 15 }
                 : { ...battingStatistics(battingTotals), relativeBattingValue: 9.09 },
             ],
       }),
@@ -124,6 +124,14 @@ it("defaults new statistics to confirmed regular games and distinguishes incompl
   expect(within(pitching).getByText("3.00")).toBeTruthy();
   expect(within(pitching).getByText("1/2")).toBeTruthy();
   expect(within(pitching).getByText("+15.0%")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("성적 정렬"), { target: { value: "fip" } });
+  await waitFor(() => {
+    expect(fetch.mock.lastCall?.[0]).toContain("sort=fip");
+    const header = screen.getByRole("columnheader", { name: "FIP" });
+    expect(header.getAttribute("aria-sort")).toBe("ascending");
+    expect(header.nextElementSibling?.textContent).toBe("ERA");
+    expect(screen.getByRole("cell", { name: "2.54" })).toBeTruthy();
+  });
   fireEvent.change(screen.getByLabelText("성적 정렬"), {
     target: { value: "relativePitchingValue" },
   });

@@ -34,6 +34,7 @@ export const PitchingStatisticsQuerySchema = Type.Object(
     sort: Type.Optional(
       Type.Union([
         Type.Literal("era"),
+        Type.Literal("fip"),
         Type.Literal("relativePitchingValue"),
         Type.Literal("kMinusBbRate"),
         Type.Literal("battersFaced"),
@@ -99,6 +100,7 @@ const pitchingRates = {
   bbRate: nullable,
   kMinusBbRate: nullable,
 };
+const seasonPitchingValues = { fip: nullable, relativePitchingValue: nullable };
 export const BattingStatisticsTotalsSchema = Type.Object({ ...identity, ...battingTotals }, strict);
 export const PitchingStatisticsTotalsSchema = Type.Object(
   { ...identity, ...pitchingTotals },
@@ -136,7 +138,7 @@ const playerSeasonPitchingRow = Type.Object(
   {
     ...PlayerSeasonPitchingTotalsSchema.properties,
     ...pitchingRates,
-    relativePitchingValue: nullable,
+    ...seasonPitchingValues,
   },
   strict,
 );
@@ -342,10 +344,7 @@ export const PitchingStatisticsResponseSchema = Type.Object(
     kind: Type.Literal("pitching"),
     query: PitchingStatisticsQuerySchema,
     rows: Type.Array(
-      Type.Object(
-        { ...PitchingStatisticsRowSchema.properties, relativePitchingValue: nullable },
-        strict,
-      ),
+      Type.Object({ ...PitchingStatisticsRowSchema.properties, ...seasonPitchingValues }, strict),
       { maxItems: 200 },
     ),
   },

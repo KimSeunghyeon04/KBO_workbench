@@ -52,6 +52,7 @@ const pitchingRows = [2025, 2024].map((season) =>
     ...withoutIdentity(pitchingTotals),
     season,
     teams: ["홈"],
+    fip: season === 2025 ? 2.54 : null,
     relativePitchingValue: season === 2025 ? 15 : null,
   }),
 );
@@ -250,6 +251,7 @@ it("opens an existing date-scoped link for the requested player and preserves in
     "2",
     "—",
     "—",
+    "—",
     "1/2",
   ]);
   expect(screen.getByText(/자책점이 미확인된 경기가 있으면 평균자책점은 —/)).toBeTruthy();
@@ -281,6 +283,9 @@ it("shows signed relative pitching value in regular-season basic records", async
   const table = within(await screen.findByRole("table", { name: "연도별 투구 성적" }));
   expect(table.getByRole("columnheader", { name: "상대 피타격가치" })).toBeTruthy();
   expect(table.getByRole("cell", { name: "+15.0%" })).toBeTruthy();
+  const fip = table.getByRole("columnheader", { name: "FIP" });
+  expect(fip.previousElementSibling?.textContent).toBe("평균자책점");
+  expect(table.getByRole("cell", { name: "2.54" })).toBeTruthy();
   expect(screen.getByText(/평균보다 타격가치를 10% 낮게 허용/)).toBeTruthy();
 });
 

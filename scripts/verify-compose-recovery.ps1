@@ -1421,10 +1421,17 @@ try {
     }
     if (url.includes("/analysis/statistics")) {
       const batting = !url.includes("kind=pitching");
-      const summaryColumns = 11;
+      const summaryColumns = batting ? 11 : 12;
       const valueSort = batting ? "relativeBattingValue" : "relativePitchingValue";
       if (await page.locator("table thead th").count() !== summaryColumns) throw new Error("Statistics summary columns are missing.");
       await page.locator(`select option[value="${valueSort}"]`).waitFor({ state: "attached" });
+      if (!batting) {
+        const header = page.getByRole("columnheader", { name: "FIP", exact: true });
+        if (await header.evaluate((cell) => cell.previousElementSibling?.textContent) !== "ERA") {
+          throw new Error("FIP should appear next to ERA in the pitching summary.");
+        }
+        await page.locator('select option[value="fip"]').waitFor({ state: "attached" });
+      }
       await page.locator(".statistics-detail-toggle input").check();
       if (await page.locator("table thead th").count() <= summaryColumns) throw new Error("Detailed statistics are missing.");
       await page.locator(".statistics-detail-toggle input").uncheck();

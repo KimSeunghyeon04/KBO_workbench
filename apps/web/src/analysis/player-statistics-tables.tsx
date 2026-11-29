@@ -12,6 +12,7 @@ import {
   formatRelativeBattingValue,
   relativeBattingValueNote,
   relativePitchingValueNote,
+  fipNote,
 } from "./statistics-format";
 import "../styles/player-statistics.css";
 
@@ -85,6 +86,7 @@ const pitchingColumns: readonly Column<PitchingStatisticsRow>[] = [
   { key: "bbRate", label: "BB%", value: (r) => percent(r.bbRate) },
   { key: "kMinusBbRate", label: "K−BB%", value: (r) => percent(r.kMinusBbRate) },
   { key: "era", label: "ERA", value: (r) => number(r.era, 2) },
+  { key: "fip", label: "FIP", value: (r) => number(r.fip, 2) },
   {
     key: "relativePitchingValue",
     label: "상대 피타격가치",
@@ -128,6 +130,8 @@ function StatisticsTable<Row extends Identity>({
 }) {
   const visible = view === "full" ? columns : columns.filter(({ fullOnly }) => !fullOnly);
   const prioritized = sort === undefined ? new Set<string>() : new Set([sampleKey, sort]);
+  if (sort === "era") prioritized.add("fip");
+  if (sort === "fip") prioritized.add("era");
   const ordered = [
     ...[...prioritized].flatMap((key) => visible.filter((column) => column.key === key)),
     ...visible.filter(({ key }) => !prioritized.has(key)),
@@ -143,7 +147,13 @@ function StatisticsTable<Row extends Identity>({
                 key={key}
                 scope="col"
                 className={key === "team" ? "statistics-team" : undefined}
-                aria-sort={key === sort ? (sort === "era" ? "ascending" : "descending") : undefined}
+                aria-sort={
+                  key === sort
+                    ? sort === "era" || sort === "fip"
+                      ? "ascending"
+                      : "descending"
+                    : undefined
+                }
               >
                 {view === "summary" ? (summaryLabel ?? title) : title}
               </th>
@@ -211,6 +221,7 @@ export function PitchingTable(
         sampleKey="battersFaced"
       />
       <p className="analysis-caption">{relativePitchingValueNote}</p>
+      {props.rows.some((row) => row.fip !== null) && <p className="analysis-caption">{fipNote}</p>}
       {props.view !== "summary" && (
         <p className="analysis-caption">
           G(경기)는 수집 원장에서 투구 기록이 생성된 경기 수입니다. 투구 등 실적이 없는 등판은 빠질

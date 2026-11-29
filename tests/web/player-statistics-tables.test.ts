@@ -39,7 +39,7 @@ it("explains computed G and unrounded OPS in the full league batting table", () 
 it("keeps incomplete ERA separate from G's participation limit", () => {
   render(
     createElement(PitchingTable, {
-      rows: [{ ...pitchingStatistics(pitchingTotals), relativePitchingValue: 0 }],
+      rows: [{ ...pitchingStatistics(pitchingTotals), fip: 2.54, relativePitchingValue: 0 }],
       view: "full",
     }),
   );
@@ -48,6 +48,7 @@ it("keeps incomplete ERA separate from G's participation limit", () => {
   expect(table.getByRole("cell", { name: "1/2", exact: true })).toBeTruthy();
   expect(table.getByRole("cell", { name: "3.00", exact: true })).toBeTruthy();
   expect(table.getByRole("cell", { name: "0.0%", exact: true })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "2.54", exact: true })).toBeTruthy();
   expect(screen.getByText(/투구 등 실적이 없는 등판은 빠질 수/)).toBeTruthy();
   expect(screen.getByText(/자책점 미확인 경기가 있으면 전체 ERA는 —/)).toBeTruthy();
 });

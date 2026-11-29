@@ -17,6 +17,7 @@ export const formatRelativeBattingValue = (value: number | null) =>
 export const relativeBattingValueNote = "상대 타격가치의 0%는 해당 연도 정규시즌 평균입니다.";
 export const relativePitchingValueNote =
   "해당 연도 정규시즌 평균 0% · +10%는 평균보다 타격가치를 10% 낮게 허용했다는 뜻입니다.";
+export const fipNote = "FIP는 KBO 시즌별 RE24 계수를 사용하며, 리그 평균을 ERA에 맞춥니다.";
 
 export const formatInnings = (outs: number) =>
   `${Math.floor(outs / 3)}${outs % 3 === 0 ? "" : outs % 3 === 1 ? "⅓" : "⅔"}`;

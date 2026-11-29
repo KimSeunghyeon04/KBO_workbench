@@ -48,6 +48,7 @@ import {
 import {
   battingStatistics,
   battingValuePerOpportunity,
+  pitchingFip,
   pitchingStatistics,
   regularSeasonBattingWeights,
   relativeBattingValue,
@@ -57,6 +58,7 @@ import {
   type BattingValueReference,
 } from "@kbo/game-core";
 import { effectiveBattingSideSql, lastPitchesCteSql } from "./analysis-pitch-input.js";
+import { readFipReferences } from "./pitching-fip-reference.js";
 import { readGamePitcherHands, type ResolvePitcherHand } from "./pitcher-hands.js";
 import {
   ANALYSIS_GAME_WHERE,
@@ -529,9 +531,8 @@ export class PlayerStatisticsRepository {
       player,
     ];
     const bySource = sourceRole !== undefined;
-    const { batting, pitching, battingReferences, pitchingAllowed } = await withAnalysisSnapshot(
-      this.pool,
-      async (client) => {
+    const { batting, pitching, battingReferences, pitchingAllowed, fipReferences } =
+      await withAnalysisSnapshot(this.pool, async (client) => {
         const batting =
           sourceRole === "pitcher"
             ? []
@@ -563,15 +564,23 @@ export class PlayerStatisticsRepository {
                 [...batting, ...pitching].map((row) => row.season),
               )
             : undefined;
+        const fipReferences =
+          competition === "regular"
+            ? await readFipReferences(
+                client,
+                pitching.map((row) => row.season),
+              )
+            : undefined;
         const pitchingAllowed = await readSeasonOpposingBatting(
           client,
           parameters,
           bySource,
-          pitching.flatMap(({ season: year }) => (battingReferences?.has(year) ? [year] : [])),
+          pitching.flatMap(({ season: year }) =>
+            battingReferences?.has(year) || fipReferences?.has(year) ? [year] : [],
+          ),
         );
-        return { batting, pitching, battingReferences, pitchingAllowed };
-      },
-    );
+        return { batting, pitching, battingReferences, pitchingAllowed, fipReferences };
+      });
     return {
       query,
       batting: batting.map((row) => ({
@@ -580,6 +589,11 @@ export class PlayerStatisticsRepository {
       })),
       pitching: pitching.map((row) => ({
         ...pitchingStatistics(row),
+        fip: pitchingFip(
+          row,
+          pitchingAllowed.get(row.season)?.homeRuns,
+          fipReferences?.get(row.season),
+        ),
         relativePitchingValue: relativePitchingValue(
           pitchingAllowed.get(row.season),
           battingReferences?.get(row.season),
@@ -682,20 +696,25 @@ export class PlayerStatisticsRepository {
       rows: totals,
       battingReference,
       pitchingAllowed,
+      fipReference,
     }: Awaited<ReturnType<PlayerStatisticsRepository["readRows"]>>,
   ) {
     const { group = "player", sort = "kMinusBbRate", minBF = 0, page = 1, limit = 50 } = query;
     const allowedByTeam = new Map(pitchingAllowed.map((row) => [statisticsIdentityKey(row), row]));
     const rows = Value.Decode(Type.Array(PitchingStatisticsTotalsSchema), totals)
-      .map((row) => ({
-        ...pitchingStatistics(row),
-        relativePitchingValue: relativePitchingValue(
-          allowedByTeam.get(statisticsIdentityKey(row)),
-          battingReference,
-        ),
-      }))
+      .map((row) => {
+        const allowed = allowedByTeam.get(statisticsIdentityKey(row));
+        return {
+          ...pitchingStatistics(row),
+          fip: pitchingFip(row, allowed?.homeRuns, fipReference),
+          relativePitchingValue: relativePitchingValue(allowed, battingReference),
+        };
+      })
       .filter((r) => r.battersFaced >= minBF);
-    rows.sort((a, b) => compareMetric(a[sort], b[sort], sort === "era") || compareIdentity(a, b));
+    rows.sort(
+      (a, b) =>
+        compareMetric(a[sort], b[sort], sort === "era" || sort === "fip") || compareIdentity(a, b),
+    );
     const response = Value.Decode(PitchingStatisticsResponseSchema, {
       kind: "pitching",
       query,
@@ -745,12 +764,16 @@ export class PlayerStatisticsRepository {
       valueRole !== undefined && scope.competition === "regular" && result.rows.length > 0
         ? (await readBattingValueReferences(snapshot.client, [scope.season])).get(scope.season)
         : undefined;
+    const fipReference =
+      valueRole === "pitching" && scope.competition === "regular" && result.rows.length > 0
+        ? (await readFipReferences(snapshot.client, [scope.season])).get(scope.season)
+        : undefined;
     const referenceManifest =
-      battingReference === undefined
-        ? undefined
-        : await snapshot.sourceHash({ ...scope, dateFrom: null, dateTo: null });
+      battingReference !== undefined || fipReference !== undefined
+        ? await snapshot.sourceHash({ ...scope, dateFrom: null, dateTo: null })
+        : undefined;
     const pitchingAllowed =
-      battingReference !== undefined && valueRole === "pitching"
+      valueRole === "pitching" && (battingReference !== undefined || fipReference !== undefined)
         ? Value.Decode(
             rankingOpposingBattingRows,
             (
@@ -768,14 +791,24 @@ export class PlayerStatisticsRepository {
           manifest,
           group,
           ...(playerId === undefined ? {} : { playerId }),
-          ...(battingReference === undefined ? {} : { battingReference, referenceManifest }),
+          ...(referenceManifest === undefined ? {} : { referenceManifest }),
+          ...(battingReference === undefined ? {} : { battingReference }),
+          ...(fipReference === undefined ? {} : { fipReference }),
           ...(pitchingAllowed.length === 0 ? {} : { pitchingAllowed }),
           rows: result.rows,
         }),
       )
       .digest("hex");
     await snapshot.release();
-    return { scope, sourceHash, rows: result.rows, manifest, battingReference, pitchingAllowed };
+    return {
+      scope,
+      sourceHash,
+      rows: result.rows,
+      manifest,
+      battingReference,
+      pitchingAllowed,
+      fipReference,
+    };
   }
 }
 function compareMetric(a: number | null, b: number | null, ascending: boolean) {

@@ -79,6 +79,12 @@ export {
   summarizeBattingResults,
 } from "./player-statistics.js";
 export {
+  hasRegularSeasonFipWeights,
+  pitchingFip,
+  regularSeasonFipReference,
+  type FipReference,
+} from "./pitching-fip.js";
+export {
   battingValuePerOpportunity,
   regularSeasonBattingWeights,
   relativeBattingValue,
