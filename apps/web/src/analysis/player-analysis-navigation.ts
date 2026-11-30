@@ -13,6 +13,7 @@ import {
   type AnalysisPlayerSelection,
 } from "./analysis-scope";
 import { periodUrlKeys } from "./period-selection";
+import { isPitchOutcomeComparison, playerReportSample } from "./player-report-sample";
 
 export type PlayerAnalysisRole = "pitcher" | "batter";
 export const playerBasicPath = "/analysis/player-statistics";
@@ -23,6 +24,16 @@ export const playerRolePath = {
   pitcher: "/analysis/pitch-location",
 };
 const matchupPath = "/analysis/matchups";
+export function playerReportSampleMode(path: string, params: URLSearchParams) {
+  if (path === playerGamesPath) return "games";
+  if (path === playerSplitsPath || path === matchupPath) return "aggregate";
+  if (
+    (path === playerRolePath.batter || path === playerRolePath.pitcher) &&
+    !isPitchOutcomeComparison(params)
+  )
+    return "aggregate";
+  return undefined;
+}
 const sharedPlayerPaths: ReadonlySet<string> = new Set([
   playerBasicPath,
   playerGamesPath,
@@ -88,9 +99,17 @@ export function playerRoleForPath(
   return null;
 }
 
-function playerScopeParams(params: URLSearchParams) {
+export function playerScopeParams(path: string, params: URLSearchParams) {
   const selected = new URLSearchParams(params);
   if (!selected.has("competition")) selected.set("competition", "regular");
+  if (
+    (path === playerRolePath.batter || path === playerRolePath.pitcher) &&
+    params.has("sample") &&
+    isPitchOutcomeComparison(params)
+  ) {
+    selected.delete("dateFrom");
+    selected.delete("dateTo");
+  }
   return selected;
 }
 
@@ -100,10 +119,12 @@ export function playerNavigationScope(
   defaultSeason?: number,
 ) {
   const season = Number(params.get("season") ?? defaultSeason);
-  const selected = playerScopeParams(params);
+  const selected = playerScopeParams(path, params);
   if (path === "/analysis/pitcher-changes" && !selected.has("dateTo"))
     selected.set("dateTo", `${season}-12-31`);
-  return { season, ...scopeFromParams(season, selected) };
+  const mode = playerReportSampleMode(path, params);
+  const sample = mode === undefined ? undefined : playerReportSample(params, mode);
+  return { season, sample, ...scopeFromParams(season, selected, sample) };
 }
 
 export function changePlayerAnalysisTarget(
@@ -209,6 +230,12 @@ export function changePlayerReport(
   const id = role === null ? null : playerRecordId(record, role);
   if (path === playerBasicPath || role === null || id === null)
     return playerBasicHref(player.identity, season, next);
+  if (params.get("sample") === "career") {
+    for (const key of ["dateFrom", "dateTo"]) {
+      const date = params.get(key);
+      if (date !== null) next.set(key, date);
+    }
+  }
   if (next.get(role) !== id) {
     next = changePlayerAnalysisTarget(path, next, role, id, currentPlayers);
   }

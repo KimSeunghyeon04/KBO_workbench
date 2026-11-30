@@ -26,11 +26,8 @@ import {
 } from "./analysis-pitch-input.js";
 import { withAnalysisSnapshot } from "./analysis-snapshot.js";
 import { readGamePitcherHands, type ResolvePitcherHand } from "./pitcher-hands.js";
-import {
-  analysisScopeParameters,
-  analysisSourceHash,
-  scopedAnalysisGamesSql,
-} from "./analysis-scope.js";
+import { analysisGameSelection, analysisSourceHash } from "./analysis-scope.js";
+import { readAnalysisPlayerIds } from "./pitch-outcomes.js";
 
 export async function readPitchCountFlow(
   pool: Pool,
@@ -101,16 +98,19 @@ async function readCountFlowInput(
   role: "pitcher" | "batter",
 ) {
   const actorColumn = role === "pitcher" ? "pitcher_id" : "batter_id";
+  const selection = analysisGameSelection(scope);
+  const ids = scope.sample === undefined ? undefined : await readAnalysisPlayerIds(client, actorId);
+  const actor = ids === undefined ? "=$5" : "=ANY($5::text[])";
   const result = await client.query(
     `WITH selected_games AS MATERIALIZED (
-        ${scopedAnalysisGamesSql()}
+        ${selection.games()}
       ), selected_pitches AS MATERIALIZED (
         SELECT p.game_id,p.revision,p.pitch_id,p.pitch_sequence,p.plate_appearance_event_id,
           p.inning,p.half,p.batter_id,p.pitcher_id,p.pitch_call,p.pitch_type,p.in_play,
           p.before_balls,p.before_strikes,p.after_balls,p.after_strikes,p.tracking_id
           ${role === "batter" ? ",p.swing" : ""}
         FROM selected_games r CROSS JOIN LATERAL (
-          ${gamePitchRowsSql({ pitchPredicate: `p.${actorColumn}=$5` })}
+          ${gamePitchRowsSql({ pitchPredicate: `p.${actorColumn}${actor}` })}
         ) p
       ), selected_pas AS (
         SELECT DISTINCT game_id,revision,plate_appearance_event_id AS pa_id
@@ -152,7 +152,7 @@ async function readCountFlowInput(
       ${pitchViewObservationJoinSql}
       ${gameBattingProfileJoinSql("p")}
       ORDER BY p.game_id COLLATE "C",p.pitch_sequence`,
-    [...analysisScopeParameters(scope), actorId],
+    [...selection.parameters, ids ?? actorId],
   );
   return {
     rows: result.rows,

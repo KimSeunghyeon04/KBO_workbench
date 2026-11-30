@@ -17,7 +17,7 @@ function SeasonTable({
   label: string;
   columns: readonly string[];
   rows: readonly {
-    season: number;
+    season: number | "통산";
     teams: readonly string[];
     values: readonly (string | number)[];
   }[];
@@ -38,8 +38,31 @@ function SeasonTable({
 export function PlayerSeasonRecords({
   batting,
   pitching,
-}: Pick<PlayerSeasonStatisticsResponse, "batting" | "pitching">) {
+  careerBatting,
+  careerPitching,
+}: Pick<
+  PlayerSeasonStatisticsResponse,
+  "batting" | "pitching" | "careerBatting" | "careerPitching"
+>) {
   const both = batting.length > 0 && pitching.length > 0;
+  const allBatting = careerBatting
+    ? [
+        { ...careerBatting, season: "통산" as const, teams: [], relativeBattingValue: null },
+        ...batting,
+      ]
+    : batting;
+  const allPitching = careerPitching
+    ? [
+        {
+          ...careerPitching,
+          season: "통산" as const,
+          teams: [],
+          fip: null,
+          relativePitchingValue: null,
+        },
+        ...pitching,
+      ]
+    : pitching;
   return (
     <div className="player-season-records">
       {batting.length > 0 && (
@@ -48,7 +71,7 @@ export function PlayerSeasonRecords({
           <SeasonTable
             label="연도별 타격 성적"
             columns={["경기", "타석", "홈런", "타율", "출루율", "장타율", "OPS", "상대 타격가치"]}
-            rows={batting.map((row) => ({
+            rows={allBatting.map((row) => ({
               season: row.season,
               teams: row.teams,
               values: [
@@ -82,7 +105,7 @@ export function PlayerSeasonRecords({
               "상대 피타격가치",
               "자책점 확인 경기",
             ]}
-            rows={pitching.map((row) => ({
+            rows={allPitching.map((row) => ({
               season: row.season,
               teams: row.teams,
               values: [

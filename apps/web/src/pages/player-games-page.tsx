@@ -8,6 +8,7 @@ import { AnalysisQueryError } from "../analysis/analysis-query-error";
 import { playerAnalysisHref } from "../analysis/player-analysis-navigation";
 import { PlayerRecordTable } from "../analysis/player-record-table";
 import { usePlayerRecordScope } from "../analysis/use-player-record-scope";
+import { PlayerReportPeriod } from "../analysis/player-report-period";
 import { formatInnings } from "../analysis/statistics-format";
 import { getPlayerGameRecords } from "../api/player-statistics-client";
 import { replayGameUrl } from "../replay/evidence-target";
@@ -83,13 +84,13 @@ function GameRecords({ data }: { data: PlayerGameRecordsResponse }) {
 }
 
 export function PlayerGamesPage() {
-  const { season, scope, query, identity, role, rawId, loading } = usePlayerRecordScope();
+  const { season, scope, sample, query, identity, role, rawId, loading } = usePlayerRecordScope();
   const valid = Value.Check(PlayerGameRecordsQuerySchema, query);
   const error =
     scope.error ?? (query !== null && !valid ? "선수 조회 조건이 올바르지 않습니다." : null);
   const records = useQuery({
     queryKey: ["player-game-records", query],
-    meta: analysisQueryMeta(season),
+    meta: analysisQueryMeta(query ?? season),
     enabled: error === null && valid && !loading,
     queryFn: ({ signal }) => {
       if (!Value.Check(PlayerGameRecordsQuerySchema, query))
@@ -102,6 +103,7 @@ export function PlayerGamesPage() {
       <header className="page-header player-season-heading">
         <h1>경기별 성적</h1>
       </header>
+      <PlayerReportPeriod mode="games" />
       {error !== null && <p role="alert">{error}</p>}
       {error === null && query === null && <p role="status">경기별 기록을 볼 선수를 선택하세요.</p>}
       {error === null && (loading || records.isFetching) && (
@@ -119,7 +121,9 @@ export function PlayerGamesPage() {
               role,
               rawId,
               season,
-              scope.options,
+              sample === undefined
+                ? scope.options
+                : { competition: scope.options.competition ?? "regular" },
               undefined,
               identity ?? undefined,
             )}
@@ -132,7 +136,9 @@ export function PlayerGamesPage() {
               role,
               rawId,
               season,
-              scope.options,
+              sample === undefined
+                ? scope.options
+                : { competition: scope.options.competition ?? "regular" },
               undefined,
               identity ?? undefined,
             )}

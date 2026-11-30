@@ -1,12 +1,12 @@
 import { useMemo } from "react";
-import { Outlet, useSearchParams } from "react-router-dom";
+import { Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Value } from "@sinclair/typebox/value";
 import {
   LeaguePitchUsageQuerySchema,
   LeaguePitchUsageSchema,
   defaultAnalysisCompetition,
-  resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   canonicalStringify,
 } from "@kbo/contracts";
 import { requestJson } from "../api/transport";
@@ -14,14 +14,19 @@ import { selectedAnalysisCompetition } from "./analysis-scope";
 import { useAnalysisSeasons } from "./analysis-seasons";
 import { analysisQueryMeta } from "./analysis-query-meta";
 import { createLeaguePitchOrder, LeaguePitchOrderContext } from "./league-pitch-order";
+import { playerReportSample } from "./player-report-sample";
+import { playerReportSampleMode } from "./player-analysis-navigation";
 
 export function LeaguePitchOrderBoundary() {
   const [params] = useSearchParams();
   const { data: seasons } = useAnalysisSeasons();
   const requestedSeason = params.get("season");
+  const mode = playerReportSampleMode(useLocation().pathname, params);
+  const sample = mode === "aggregate" ? playerReportSample(params, mode) : undefined;
   const candidate = {
     season: requestedSeason === null ? seasons?.seasons[0] : Number(requestedSeason),
     competition: selectedAnalysisCompetition(params) ?? defaultAnalysisCompetition,
+    ...(sample === undefined ? {} : { sample }),
   };
   const query = Value.Check(LeaguePitchUsageQuerySchema, candidate) ? candidate : undefined;
   const result = useQuery({
@@ -36,7 +41,9 @@ export function LeaguePitchOrderBoundary() {
         LeaguePitchUsageSchema,
         await requestJson(`/api/v2/analysis/league-pitch-usage?${search}`, { signal }),
       );
-      if (canonicalStringify(usage.scope) !== canonicalStringify(resolveAnalysisScope(query))) {
+      if (
+        canonicalStringify(usage.scope) !== canonicalStringify(resolveAnalysisSampleScope(query))
+      ) {
         throw new Error("구종 순서의 조회 범위가 다릅니다.");
       }
       return usage.types;

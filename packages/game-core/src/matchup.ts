@@ -75,11 +75,16 @@ export function analyzeMatchup(
   pas: readonly TerminalPaRow[],
   pitcherConditions: readonly MatchupConditionCounts[],
   league: readonly MatchupConditionCounts[],
+  sourceIds?: MatchupResponse["sourceIds"],
 ): MatchupResponse {
   const target = new Map(pitcherConditions.map((r) => [key(r), r])),
     controls = new Map(league.map((r) => [key(r), r])),
     byCondition = new Map<string, PitchOutcomeRow[]>();
-  const own = rows.filter((r) => r.batterId === query.batterId);
+  const own = rows.filter(
+    (r) =>
+      r.batterId !== null &&
+      (sourceIds?.batter.includes(r.batterId) ?? r.batterId === query.batterId),
+  );
   const similar = own.filter((r) => {
     const condition = matchupCondition(r);
     if (condition === null || !target.has(key(condition))) return false;
@@ -140,7 +145,8 @@ export function analyzeMatchup(
     predictionStatus: "not_validated",
     speedBandKph: 5,
     minControls: 20,
-    ...directMatchupSamples(query, own, pas),
+    ...directMatchupSamples(query, own, pas, sourceIds),
+    ...(sourceIds === undefined ? {} : { sourceIds }),
     similar: cohort(similar),
     excludedSimilar: own.length - similar.length,
     matched: {
@@ -161,17 +167,22 @@ function directMatchupSamples(
   query: MatchupQuery,
   pitches: readonly PitchOutcomeRow[],
   appearances: readonly TerminalPaRow[],
+  sourceIds?: MatchupResponse["sourceIds"],
 ) {
+  const batters = new Set(sourceIds?.batter ?? [query.batterId]);
+  const pitchers = new Set(sourceIds?.pitcher ?? [query.pitcherId]);
+  function direct(row: { batterId: string | null; pitcherId: string | null }) {
+    return (
+      row.batterId !== null &&
+      row.pitcherId !== null &&
+      batters.has(row.batterId) &&
+      pitchers.has(row.pitcherId)
+    );
+  }
   return {
-    direct: cohort(
-      pitches.filter((row) => row.batterId === query.batterId && row.pitcherId === query.pitcherId),
-    ),
+    direct: cohort(pitches.filter(direct)),
     directPlateAppearances: appearances.filter(
-      (row) =>
-        row.batterId === query.batterId &&
-        row.pitcherId === query.pitcherId &&
-        row.completed &&
-        row.countsAsPa,
+      (row) => direct(row) && row.completed && row.countsAsPa,
     ),
   };
 }
@@ -181,8 +192,9 @@ export function summarizeDirectMatchup(
   scope: AnalysisScope,
   pitches: readonly PitchOutcomeRow[],
   appearances: readonly TerminalPaRow[],
+  sourceIds?: MatchupResponse["sourceIds"],
 ): DirectMatchupResponse {
-  const samples = directMatchupSamples(query, pitches, appearances);
+  const samples = directMatchupSamples(query, pitches, appearances, sourceIds);
   const { plateAppearances, atBats, hits, homeRuns, walks, strikeouts, avg, ops } =
     summarizeBattingResults(
       samples.directPlateAppearances.map((row) => {
@@ -195,6 +207,7 @@ export function summarizeDirectMatchup(
     query,
     scope,
     ...samples,
+    ...(sourceIds === undefined ? {} : { sourceIds }),
     batting: { plateAppearances, atBats, hits, homeRuns, walks, strikeouts, avg, ops },
   };
 }

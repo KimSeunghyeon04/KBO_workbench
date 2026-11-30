@@ -1,10 +1,7 @@
 import { Type, type Static } from "@sinclair/typebox";
-import {
-  AnalysisScopeQuerySchema,
-  AnalysisScopeSchema,
-  resolveAnalysisScope,
-} from "./analysis-scope.js";
+import { AnalysisScopeQuerySchema, AnalysisScopeSchema } from "./analysis-scope.js";
 import { DisciplineRowSchema } from "./batter-discipline.js";
+import { AnalysisSampleScopeQuerySchema, resolveAnalysisSampleScope } from "./analysis-sample.js";
 import { PitchCallSchema, PlateResultSchema } from "./game-document/events.js";
 import {
   BatterCountFlowGroupSchema,
@@ -18,7 +15,7 @@ const count = Type.Integer({ minimum: 0 }),
   ratio = Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]);
 export const PitchOutcomeQuerySchema = Type.Object(
   {
-    ...AnalysisScopeQuerySchema.properties,
+    ...AnalysisSampleScopeQuerySchema.properties,
     balls: Type.Optional(Type.Integer({ minimum: 0, maximum: 3 })),
     strikes: Type.Optional(Type.Integer({ minimum: 0, maximum: 2 })),
     // An explicit empty string selects unclassified pitches. Omit it to select every pitch type.
@@ -31,7 +28,10 @@ export const PitchOutcomeQuerySchema = Type.Object(
 export const PitcherHandSchema = Type.Union([Type.Literal("L"), Type.Literal("R")]);
 export type PitcherHand = Static<typeof PitcherHandSchema>;
 export const BatterProfileQuerySchema = Type.Object(
-  { ...PitchOutcomeQuerySchema.properties, pitcherHand: Type.Optional(PitcherHandSchema) },
+  {
+    ...PitchOutcomeQuerySchema.properties,
+    pitcherHand: Type.Optional(PitcherHandSchema),
+  },
   strict,
 );
 export type BatterProfileQuery = Static<typeof BatterProfileQuerySchema>;
@@ -158,7 +158,7 @@ export const PitchLocationResponseSchema = Type.Object(
     byStance: Type.Array(PitchRateGroupSchema),
     arsenal: Type.Array(PitchArsenalGroupSchema),
     cells: Type.Array(PitchRateGroupSchema, { minItems: 25, maxItems: 25 }),
-    points: Type.Array(PitchLocationPointSchema, { maxItems: 25000 }),
+    points: Type.Array(PitchLocationPointSchema),
   },
   strict,
 );
@@ -166,7 +166,7 @@ export type PitchOutcomeQuery = Static<typeof PitchOutcomeQuerySchema>;
 
 const CountFlowScopeQuerySchema = Type.Pick(
   PitchOutcomeQuerySchema,
-  ["season", "competition", "dateFrom", "dateTo", "cohort"],
+  ["season", "competition", "dateFrom", "dateTo", "cohort", "sample"],
   strict,
 );
 export const PitchCountFlowQuerySchema = Type.Object(
@@ -247,16 +247,20 @@ export type BatterCountFlowQuery = Static<typeof BatterCountFlowQuerySchema>;
 export type BatterCountFlowRow = Static<typeof BatterCountFlowRowSchema>;
 export type BatterCountFlowResponse = Static<typeof BatterCountFlowResponseSchema>;
 
-export function pitchOutcomeScope({ season, competition, dateFrom, dateTo }: PitchOutcomeQuery) {
-  return resolveAnalysisScope(
-    {
-      season,
-      ...(competition === undefined ? {} : { competition }),
-      ...(dateFrom === undefined ? {} : { dateFrom }),
-      ...(dateTo === undefined ? {} : { dateTo }),
-    },
-    "regular",
-  );
+export function pitchOutcomeScope({
+  season,
+  competition,
+  dateFrom,
+  dateTo,
+  sample,
+}: BatterProfileQuery) {
+  return resolveAnalysisSampleScope({
+    season,
+    ...(competition === undefined ? {} : { competition }),
+    ...(dateFrom === undefined ? {} : { dateFrom }),
+    ...(dateTo === undefined ? {} : { dateTo }),
+    ...(sample === undefined ? {} : { sample }),
+  });
 }
 export type PitchOutcomeRow = Static<typeof PitchOutcomeRowSchema>;
 export type TerminalPaRow = Static<typeof TerminalPaRowSchema>;

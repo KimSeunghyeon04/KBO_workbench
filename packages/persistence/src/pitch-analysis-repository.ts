@@ -5,12 +5,13 @@ import {
 } from "./analysis-snapshot.js";
 import {
   resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   type AnalysisScope,
   type AnalysisScopeOptions,
   type AnalysisScopeQuery,
 } from "@kbo/contracts";
 import { summarizePitchProfile } from "@kbo/game-core";
-import { analysisScopeParameters, analysisSourceHash } from "./analysis-scope.js";
+import { analysisGameSelection, analysisSourceHash } from "./analysis-scope.js";
 import { createHash } from "node:crypto";
 
 import {
@@ -123,12 +124,13 @@ export class PitchAnalysisRepository {
 
   public async catalog(
     season: number,
-    options: AnalysisScopeOptions = {},
+    options: AnalysisScopeOptions & { sample?: string } = {},
   ): Promise<PitchAnalysisCatalog> {
-    const scope = resolveAnalysisScope({ season, ...options });
+    const scope = resolveAnalysisSampleScope({ season, ...options });
+    const selection = analysisGameSelection(scope);
     const result = await this.pool.query<Record<string, unknown>>(
-      analysisPitchCatalogSql("pitcher"),
-      analysisScopeParameters(scope),
+      analysisPitchCatalogSql("pitcher", selection.games),
+      selection.parameters,
     );
     return {
       season,

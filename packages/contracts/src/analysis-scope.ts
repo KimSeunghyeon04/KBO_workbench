@@ -25,6 +25,7 @@ export const AnalysisScopeSchema = Type.Object(
     competition: AnalysisCompetitionSchema,
     dateFrom: Type.Union([date, Type.Null()]),
     dateTo: Type.Union([date, Type.Null()]),
+    sample: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
   },
   strict,
 );

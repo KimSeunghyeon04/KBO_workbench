@@ -8,6 +8,7 @@ import {
 } from "@kbo/contracts";
 import { Link } from "react-router-dom";
 import { AnalysisEmptyState } from "../analysis/analysis-empty-state";
+import { AnalysisScopeFields } from "../analysis/analysis-scope-fields";
 import { analysisScopeSearch } from "../analysis/analysis-scope";
 import { analysisCatalogPlayers, selectedPlayerRole } from "../analysis/player-analysis-navigation";
 import { findDirectoryPlayer, usePlayerDirectory } from "../analysis/player-directory";
@@ -22,7 +23,7 @@ import { getPlayerSeasonStatistics } from "../api/player-statistics-client";
 import "../styles/analysis-workspace.css";
 
 export function PlayerBasicStatisticsPage() {
-  const { params, season, scope, change } = useAnalysisScope();
+  const { params, season, scope, change, setParams } = useAnalysisScope();
   const role = selectedPlayerRole(params);
   const identity = params.get("player");
   const directory = usePlayerDirectory();
@@ -88,6 +89,24 @@ export function PlayerBasicStatisticsPage() {
         <h1>기본 기록</h1>
         {error === null && <p className="analysis-caption">{summary}</p>}
       </header>
+      <div className="player-analysis-scope player-report-period">
+        <AnalysisScopeFields params={params} onChange={change} showDates={false} />
+        {dateFiltered && (
+          <button
+            type="button"
+            className="analysis-button"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete("dateFrom");
+              next.delete("dateTo");
+              if (identity === null && sourceId !== null) next.set(role, sourceId);
+              setParams(next, { preventScrollReset: true });
+            }}
+          >
+            통산 기록 보기
+          </button>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
       {error === null && selectionError && (
         <div role="alert">

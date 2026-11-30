@@ -2,6 +2,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import {
   BatterProfileQuerySchema,
   PitchLocationResponseSchema,
+  PitchLocationPointSchema,
   PitchRateGroupSchema,
   TerminalPaRowSchema,
 } from "./pitch-outcomes.js";
@@ -52,7 +53,10 @@ export const BatterProfileResponseSchema = Type.Object(
     ...Type.Omit(PitchLocationResponseSchema, ["pitcherId", "arsenal"]).properties,
     query: BatterProfileQuerySchema,
     batterId: Type.String({ minLength: 1 }),
+    sourceIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+    sampleSeasons: Type.Optional(Type.Array(Type.Integer({ minimum: 1982, maximum: 2200 }))),
     bySpeed: Type.Array(PitchRateGroupSchema),
+    points: Type.Array(PitchLocationPointSchema),
     course: Type.Object(
       {
         pitchTypes: Type.Array(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
@@ -73,7 +77,6 @@ export const BatterProfileResponseSchema = Type.Object(
         unattributed: count,
         rows: Type.Array(
           Type.Object({ ...TerminalPaRowSchema.properties, terminalType: Type.String() }, strict),
-          { maxItems: 10000 },
         ),
       },
       strict,

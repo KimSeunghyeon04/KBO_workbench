@@ -229,9 +229,8 @@ it("shows the newest season first and combines an in-season transfer into a sing
   expect(table.queryByRole("button")).toBeNull();
   expect(screen.queryByText("상세 기록", { exact: true })).toBeNull();
   expect(annualRequests(fetch)).toEqual([{ player: "naver:a1", competition: "regular" }]);
-  fireEvent.change(screen.getByLabelText("분석 시즌"), { target: { value: "2025" } });
-  expect(currentParams().season).toBe("2025");
-  expect(table.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["2025", "2024"]);
+  expect(screen.queryByLabelText("분석 시즌")).toBeNull();
+  expect(screen.queryByLabelText("분석 시작일")).toBeNull();
   expect(annualRequests(fetch)).toHaveLength(1);
 });
 
@@ -266,14 +265,12 @@ it("opens an existing date-scoped link for the requested player and preserves in
       sourceRole: "pitcher",
     },
   ]);
-  const toggle = screen.getByText("경기 종류·기간", { exact: true });
+  const toggle = screen.getByRole("button", { name: "통산 기록 보기" });
   expect(
     toggle.compareDocumentPosition(screen.getByRole("table", { name: "연도별 투구 성적" })) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(toggle.closest("details")?.open).toBe(false);
-  fireEvent.click(toggle);
-  expect(screen.getByLabelText("분석 시작일")).toHaveProperty("value", "2024-04-01");
+  expect(screen.queryByLabelText("분석 시작일")).toBeNull();
   expect(annualRequests(fetch)).toHaveLength(1);
 });
 
@@ -290,15 +287,15 @@ it("shows signed relative pitching value in regular-season basic records", async
 });
 
 it.each(["pitcher", "batter"] as const)(
-  "preserves an implicitly selected %s and clears the previous year's dates on season change",
+  "preserves an implicitly selected %s when returning from an explicit period to career records",
   async (role) => {
     const fetch = mockRecords();
     show(`season=2024&playerRole=${role}&dateFrom=2024-04-01&dateTo=2024-04-30`);
     const name = role === "pitcher" ? "연도별 투구 성적" : "연도별 타격 성적";
     await screen.findByRole("table", { name });
-    fireEvent.change(screen.getByLabelText("분석 시즌"), { target: { value: "2025" } });
+    fireEvent.click(screen.getByRole("button", { name: "통산 기록 보기" }));
     const playerId = role === "pitcher" ? "hp1" : "a1";
-    expect(currentParams()).toEqual({ season: "2025", playerRole: role, [role]: playerId });
+    expect(currentParams()).toEqual({ season: "2024", playerRole: role, [role]: playerId });
     await waitFor(() => {
       expect(annualRequests(fetch).at(-1)).toEqual({
         competition: "regular",

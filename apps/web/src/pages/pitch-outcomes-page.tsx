@@ -20,6 +20,7 @@ import { useAnalysisScope } from "../analysis/use-analysis-scope";
 import { AnalysisEmptyState } from "../analysis/analysis-empty-state";
 import { TerminalBattingPanel } from "../analysis/terminal-batting-panel";
 import { BatterCourseOverview } from "../analysis/batter-course-overview";
+import { PlayerReportPeriod } from "../analysis/player-report-period";
 import { PitchOutcomeBreakdown } from "../analysis/pitch-rate-table";
 import { WorkspaceTabs } from "../components/workspace-tabs";
 import { PitchLocationMap } from "../analysis/pitch-location-panel";
@@ -60,7 +61,7 @@ function catalogPlayers(catalog: PitchAnalysisCatalog | DisciplineCatalog) {
 const outcomeTabsId = "pitch-outcomes";
 
 export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
-  const { params, season, scope, change, setParams } = useAnalysisScope();
+  const { params, season, scope, sample, change, setParams } = useAnalysisScope();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const tabs = [
     { id: "overview", label: "코스·반응" },
@@ -80,6 +81,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
     tabs.find((tab) => tab.id === params.get("outcomeView"))?.id ??
     (selectedCell !== null || params.get("periodCompare") !== "1" ? "overview" : "period");
   const isTerminalTab = activeTab === "terminal";
+  const isBatterOverview = role === "batter" && activeTab === "overview";
   function selectCell(cell: number | null) {
     const next = new URLSearchParams(params);
     if (cell === null) next.delete("locationCell");
@@ -90,6 +92,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
   function switchTab(tab: (typeof tabs)[number]["id"], next = new URLSearchParams(params)) {
     if (tab === activeTab) return;
     next.set("outcomeView", tab);
+    if (id && !next.has(role)) next.set(role, id);
     setParams(next);
     const workspace = workspaceRef.current;
     const tabList = workspace?.querySelector('[role="tablist"]');
@@ -103,6 +106,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
   const commonCandidate = {
     season,
     ...scope.options,
+    ...(sample === undefined ? {} : { sample }),
     cohort: params.get("cohort") ?? "all",
   };
   const flowSchema = role === "batter" ? BatterCountFlowQuerySchema : PitchCountFlowQuerySchema;
@@ -133,8 +137,14 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
     ReturnType<typeof catalogPlayers>
   >({
     ...(role === "pitcher"
-      ? pitcherCatalogQueryOptions(season, scope.options)
-      : batterCatalogQueryOptions(season, scope.options)),
+      ? pitcherCatalogQueryOptions(season, {
+          ...scope.options,
+          ...(sample === undefined ? {} : { sample }),
+        })
+      : batterCatalogQueryOptions(season, {
+          ...scope.options,
+          ...(sample === undefined ? {} : { sample }),
+        })),
     enabled: scope.error === null,
     select: catalogPlayers,
   });
@@ -149,6 +159,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
     role === "batter" &&
     !isFlowTab &&
     !isTerminalTab &&
+    sample === undefined &&
     params.get("pitchType") !== "" &&
     !params.has("pitcherHand");
   const flowValid = scope.error === null && Value.Check(flowSchema, flowCandidate);
@@ -167,6 +178,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
       previous.query.competition === candidate.competition &&
       previous.query.dateFrom === candidate.dateFrom &&
       previous.query.dateTo === candidate.dateTo &&
+      previous.query.sample === candidate.sample &&
       previous.query.pitcherHand === candidate.pitcherHand
         ? previous
         : undefined,
@@ -201,7 +213,8 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
       ? [analysis, catalog]
       : [catalog];
   const data = analysis.isPlaceholderData ? undefined : analysis.data;
-  const isBatterOverview = role === "batter" && activeTab === "overview";
+  const sourceIds =
+    analysis.data && "batterId" in analysis.data ? analysis.data.sourceIds : undefined;
   const conditions = [
     ...(!isFlowTab && params.has("balls") ? [`${params.get("balls")}볼`] : []),
     ...(!isFlowTab && params.has("strikes") ? [`${params.get("strikes")}스트라이크`] : []),
@@ -235,93 +248,6 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
           <p>투구 위치와 타자의 반응을 한눈에 비교합니다.</p>
         </div>
       </header>
-      {!isTerminalTab && (
-        <AnalysisFilterBar
-          collapsible={true}
-          label="투구 결과 조건"
-          toggleLabel="투구 조건"
-          summary={conditions}
-          advanced={
-            <>
-              {!isFlowTab && (
-                <>
-                  <label>
-                    볼
-                    <select
-                      value={params.get("balls") ?? ""}
-                      onChange={(e) => change("balls", e.target.value)}
-                    >
-                      <option value="">전체</option>
-                      {[0, 1, 2, 3].map((n) => (
-                        <option key={n}>{n}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    스트라이크
-                    <select
-                      value={params.get("strikes") ?? ""}
-                      onChange={(e) => change("strikes", e.target.value)}
-                    >
-                      <option value="">전체</option>
-                      {[0, 1, 2].map((n) => (
-                        <option key={n}>{n}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {!isBatterOverview && (
-                    <label>
-                      구종
-                      <input
-                        value={params.get("pitchType") ?? ""}
-                        onChange={(e) => change("pitchType", e.target.value)}
-                        placeholder={params.has("pitchType") ? "구종 미상" : "전체"}
-                      />
-                    </label>
-                  )}
-                  {!isBatterOverview && (
-                    <label>
-                      타석 좌우
-                      <select
-                        value={params.get("stance") ?? ""}
-                        onChange={(e) => change("stance", e.target.value)}
-                      >
-                        <option value="">전체</option>
-                        {["L", "R", "S"].map((v) => (
-                          <option key={v}>{v}</option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {role === "batter" && !isBatterOverview && (
-                    <label>
-                      상대 투수
-                      <select
-                        value={params.get("pitcherHand") ?? ""}
-                        onChange={(e) => change("pitcherHand", e.target.value)}
-                      >
-                        <option value="">전체</option>
-                        <option value="L">좌완 상대</option>
-                        <option value="R">우완 상대</option>
-                      </select>
-                    </label>
-                  )}
-                </>
-              )}
-              <label>
-                표본
-                <select
-                  value={params.get("cohort") ?? "all"}
-                  onChange={(e) => change("cohort", e.target.value)}
-                >
-                  <option value="all">실제 투구 전체</option>
-                  <option value="discipline">선구안과 동일 상황</option>
-                </select>
-              </label>
-            </>
-          }
-        />
-      )}
       <div className="outcome-workspace" ref={workspaceRef}>
         <div className="outcome-workspace-tabs">
           <WorkspaceTabs
@@ -332,6 +258,99 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
             onChange={(tab) => switchTab(tab)}
           />
         </div>
+        {!isComparisonTab && (
+          <PlayerReportPeriod
+            mode={activeTab === "sample" ? "readonly" : "aggregate"}
+            players={{ [role]: id }}
+          />
+        )}
+        {!isTerminalTab && (
+          <AnalysisFilterBar
+            collapsible={true}
+            label="투구 결과 조건"
+            toggleLabel="투구 조건"
+            summary={conditions}
+            advanced={
+              <>
+                {!isFlowTab && (
+                  <>
+                    <label>
+                      볼
+                      <select
+                        value={params.get("balls") ?? ""}
+                        onChange={(e) => change("balls", e.target.value)}
+                      >
+                        <option value="">전체</option>
+                        {[0, 1, 2, 3].map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      스트라이크
+                      <select
+                        value={params.get("strikes") ?? ""}
+                        onChange={(e) => change("strikes", e.target.value)}
+                      >
+                        <option value="">전체</option>
+                        {[0, 1, 2].map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {!isBatterOverview && (
+                      <label>
+                        구종
+                        <input
+                          value={params.get("pitchType") ?? ""}
+                          onChange={(e) => change("pitchType", e.target.value)}
+                          placeholder={params.has("pitchType") ? "구종 미상" : "전체"}
+                        />
+                      </label>
+                    )}
+                    {!isBatterOverview && (
+                      <label>
+                        타석 좌우
+                        <select
+                          value={params.get("stance") ?? ""}
+                          onChange={(e) => change("stance", e.target.value)}
+                        >
+                          <option value="">전체</option>
+                          {["L", "R", "S"].map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {role === "batter" && !isBatterOverview && (
+                      <label>
+                        상대 투수
+                        <select
+                          value={params.get("pitcherHand") ?? ""}
+                          onChange={(e) => change("pitcherHand", e.target.value)}
+                        >
+                          <option value="">전체</option>
+                          <option value="L">좌완 상대</option>
+                          <option value="R">우완 상대</option>
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
+                <label>
+                  표본
+                  <select
+                    value={params.get("cohort") ?? "all"}
+                    onChange={(e) => change("cohort", e.target.value)}
+                  >
+                    <option value="all">실제 투구 전체</option>
+                    <option value="discipline">선구안과 동일 상황</option>
+                  </select>
+                </label>
+              </>
+            }
+          />
+        )}
         {!isFlowTab && !isTerminalTab && (
           <PitchOutcomeQuickFilters
             params={params}
@@ -344,7 +363,11 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
                         ? analysis.data.course.pitchTypes
                         : [],
                     switchHitter:
-                      players?.find((player) => player.id === id)?.switchHitter === true,
+                      players?.some(
+                        (player) =>
+                          player.switchHitter &&
+                          (player.id === id || sourceIds?.includes(player.id)),
+                      ) === true,
                   },
                 }
               : {})}
@@ -370,11 +393,15 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
           <p role="status">분석 자료를 읽고 있습니다.</p>
         ) : null}
         {scope.error === null && players?.length === 0 && (
-          <AnalysisEmptyState season={season} options={scope.options} />
+          <AnalysisEmptyState season={season} options={scope.options} sample={sample} />
         )}
-        {catalog.isSuccess && id !== "" && !players?.some((p) => p.id === id) && (
-          <p role="status">선택한 선수(ID {id})의 실제 투구가 이 조회 범위에 없습니다.</p>
-        )}
+        {catalog.isSuccess &&
+          id !== "" &&
+          (sample === undefined
+            ? !players?.some((p) => p.id === id)
+            : data?.coverage.scopePitches === 0) && (
+            <p role="status">선택한 선수(ID {id})의 실제 투구가 이 조회 범위에 없습니다.</p>
+          )}
         {tabs.map((tab) => (
           <div
             key={tab.id}
@@ -571,7 +598,7 @@ export function PitchOutcomesPage({ role }: { role: "pitcher" | "batter" }) {
             )}
           </div>
         ))}
-        {(role === "pitcher" || linksToDiscipline) &&
+        {((role === "pitcher" && sample === undefined) || linksToDiscipline) &&
           ((isFlowTab ? flowData : data) || (isComparisonTab && canAnalyze)) && (
             <section className="player-report-related" aria-label="구종·코스 심화 분석">
               {role === "pitcher" && (

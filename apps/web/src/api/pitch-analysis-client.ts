@@ -1,5 +1,6 @@
 import {
   canonicalStringify,
+  resolveAnalysisSampleScope,
   resolveAnalysisScope,
   type AnalysisScopeOptions,
 } from "@kbo/contracts";
@@ -18,7 +19,7 @@ import { requestJson } from "./transport";
 export async function getPitchAnalysisCatalog(
   season: number,
   signal: AbortSignal,
-  options: AnalysisScopeOptions = {},
+  options: AnalysisScopeOptions & { sample?: string } = {},
 ): Promise<PitchAnalysisCatalog> {
   const result = Value.Decode(
     PitchAnalysisCatalogSchema,
@@ -30,7 +31,7 @@ export async function getPitchAnalysisCatalog(
   if (
     result.season !== season ||
     canonicalStringify(result.scope) !==
-      canonicalStringify(resolveAnalysisScope({ season, ...options }))
+      canonicalStringify(resolveAnalysisSampleScope({ season, ...options }))
   )
     throw new Error("분석 시즌이 요청과 일치하지 않습니다.");
   return result;

@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import type { Pool, PoolClient } from "pg";
-import { canonicalStringify, resolveAnalysisScope, type AnalysisScope } from "@kbo/contracts";
+import {
+  canonicalStringify,
+  parseAnalysisSample,
+  resolveAnalysisScope,
+  type AnalysisSampleCondition,
+  type AnalysisScope,
+} from "@kbo/contracts";
 
 // Only game selection is shared. Each consumer owns its grain, eligibility and reference period.
 // This fragment always uses alias r and parameters 1–4; feature parameters start at 5.
@@ -16,6 +22,45 @@ export function scopedAnalysisGamesSql(columns = "r.game_id,r.revision", predica
 export const OPTIONAL_SEASON_ANALYSIS_GAME_WHERE = `($1::integer IS NULL OR r.season=$1) AND ${competitionAndDates}`;
 export function analysisScopeParameters(scope: AnalysisScope) {
   return [scope.season, scope.competition, scope.dateFrom, scope.dateTo];
+}
+
+/** Keep reserved scope parameters 1–4, with condition values bound as JSON in slot 3. */
+export function analysisGameSelection(scope: AnalysisScope) {
+  if (scope.sample === undefined)
+    return {
+      games: scopedAnalysisGamesSql,
+      where: ANALYSIS_GAME_WHERE,
+      parameters: analysisScopeParameters(scope),
+    };
+  if (scope.sample === "career")
+    return {
+      games: (columns = "r.game_id,r.revision", predicate?: string) =>
+        `SELECT ${columns} FROM analytics.current_analysis_games r WHERE ${OPTIONAL_SEASON_ANALYSIS_GAME_WHERE}${predicate === undefined ? "" : ` AND (${predicate})`}`,
+      where: OPTIONAL_SEASON_ANALYSIS_GAME_WHERE,
+      parameters: [null, scope.competition, scope.dateFrom, scope.dateTo],
+    };
+  const values: (number[] | string)[] = [];
+  function conditionSql(condition: AnalysisSampleCondition): string {
+    if (condition.kind === "season") {
+      const index = values.push(condition.years) - 1;
+      return `r.season IN (SELECT value::integer FROM jsonb_array_elements_text($3::jsonb->${index}))`;
+    }
+    if (condition.kind === "date") {
+      const index = values.push(condition.date) - 1;
+      return `r.game_date ${condition.operator} ($3::jsonb->>${index})::date`;
+    }
+    return `(${condition.terms.map(conditionSql).join(condition.kind === "and" ? " AND " : " OR ")})`;
+  }
+  const where = `($1::integer IS NULL OR r.season=$1) AND r.competition=$2
+    AND ($4::date IS NULL OR r.game_date<=$4) AND ${conditionSql(parseAnalysisSample(scope.sample))}`;
+  return {
+    games(columns = "r.game_id,r.revision", predicate?: string) {
+      return `SELECT ${columns} FROM analytics.current_analysis_games r
+        WHERE ${where}${predicate === undefined ? "" : ` AND (${predicate})`}`;
+    },
+    where,
+    parameters: [null, scope.competition, JSON.stringify(values), null],
+  };
 }
 const sourceSchema = Type.Object(
   {
@@ -45,8 +90,6 @@ export const ANALYSIS_SOURCE_COLUMNS = `r.game_id AS "gameId",r.revision,
   r.document_hash AS "documentHash",r.competition,r.competition_dataset_hash AS "datasetHash"`;
 export const ANALYSIS_COMPETITION_DATASET =
   "SELECT dataset_hash AS hash FROM reference.current_competition_datasets WHERE season=$1";
-const analysisSourcesSql = scopedAnalysisGamesSql(ANALYSIS_SOURCE_COLUMNS);
-
 export async function analysisSourceHash(
   executor: Pick<Pool | PoolClient, "query">,
   scope: AnalysisScope,
@@ -59,11 +102,12 @@ export async function readAnalysisSource(
   scope: AnalysisScope,
 ) {
   // Both inputs share the statement snapshot. Keep the dataset even when no game matches.
+  const selection = analysisGameSelection(scope);
   const { rows } = await executor.query<Record<string, unknown>>(
     `SELECT dataset.hash, sources.*
     FROM (SELECT (${ANALYSIS_COMPETITION_DATASET}) AS hash) dataset
-    LEFT JOIN (${analysisSourcesSql}) sources ON TRUE ORDER BY sources."gameId" COLLATE "C"`,
-    analysisScopeParameters(scope),
+    LEFT JOIN (${selection.games(ANALYSIS_SOURCE_COLUMNS)}) sources ON TRUE ORDER BY sources."gameId" COLLATE "C"`,
+    selection.parameters,
   );
   const hash = rows[0]?.hash;
   const sources = rows

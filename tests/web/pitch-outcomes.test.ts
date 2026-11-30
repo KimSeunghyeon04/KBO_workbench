@@ -12,7 +12,7 @@ import {
   PitchOutcomeQuerySchema,
   PitchCountFlowQuerySchema,
   pitchOutcomeScope,
-  resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   inAnalysisPeriod,
   type PitchOutcomeRow,
   type PitcherHand,
@@ -47,17 +47,22 @@ function mockOutcomes(
     if (u.pathname.endsWith("/comparison")) return Response.json(null, { status: 400 });
     const { include, split, ...raw } = Object.fromEntries(u.searchParams);
     const batterPath = u.pathname.includes("batter-profile");
-    const query = Value.Decode(batterPath ? BatterProfileQuerySchema : PitchOutcomeQuerySchema, {
-      ...raw,
-      season: Number(raw.season),
-      ...(raw.balls === undefined ? {} : { balls: Number(raw.balls) }),
-      ...(raw.strikes === undefined ? {} : { strikes: Number(raw.strikes) }),
-    });
-    const scope = resolveAnalysisScope({
+    const batterCatalog = u.pathname.endsWith("batter-discipline");
+    const query = Value.Decode(
+      batterPath || batterCatalog ? BatterProfileQuerySchema : PitchOutcomeQuerySchema,
+      {
+        ...raw,
+        season: Number(raw.season),
+        ...(raw.balls === undefined ? {} : { balls: Number(raw.balls) }),
+        ...(raw.strikes === undefined ? {} : { strikes: Number(raw.strikes) }),
+      },
+    );
+    const scope = resolveAnalysisSampleScope({
       season: query.season,
       ...(query.competition === undefined ? {} : { competition: query.competition }),
       ...(query.dateFrom === undefined ? {} : { dateFrom: query.dateFrom }),
       ...(query.dateTo === undefined ? {} : { dateTo: query.dateTo }),
+      ...(!("sample" in query) || query.sample === undefined ? {} : { sample: query.sample }),
     });
     if (u.pathname.endsWith("batter-discipline"))
       return Response.json({
@@ -72,10 +77,14 @@ function mockOutcomes(
         pitchers: [{ pitcherId: "hp1", name: "투수", pitches: rows.length }],
       });
     const scopedRows = rows.filter(
-      (row) => row.season === scope.season && inAnalysisPeriod(row.gameDate, scope),
+      (row) =>
+        (scope.sample !== undefined || row.season === scope.season) &&
+        inAnalysisPeriod(row.gameDate, scope),
     );
     const scopedPas = pas.filter(
-      (pa) => pa.gameDate.startsWith(`${scope.season}-`) && inAnalysisPeriod(pa.gameDate, scope),
+      (pa) =>
+        (scope.sample !== undefined || pa.gameDate.startsWith(`${scope.season}-`)) &&
+        inAnalysisPeriod(pa.gameDate, scope),
     );
     if (u.pathname.endsWith("/count-flow")) {
       const override = flowResponse?.();
@@ -774,6 +783,43 @@ it("keeps batting stance independent when a switch hitter chooses an opposing pi
   expect(screen.getByRole("button", { name: "좌타석", pressed: true })).toBeTruthy();
 });
 
+it("defaults to the career sample and applies only successfully parsed course queries", async () => {
+  const requests = mockOutcomes([
+    outcomeRow({ pitchId: "2024" }),
+    outcomeRow({ pitchId: "2025", season: 2025, gameDate: "2025-06-01" }),
+  ]);
+  const client = show("batter", "competition=unknown&batter=b1");
+  client.setQueryData(["analysis-seasons"], {
+    sourceHash: "a".repeat(64),
+    seasons: [2024],
+    preparation: [],
+  });
+  await screen.findByText("2구", { exact: true });
+  const range = screen.getByRole<HTMLSelectElement>("combobox", { name: "분석 시즌" });
+  expect(range.value).toBe("career");
+  fireEvent.click(screen.getByRole("button", { name: "상세 쿼리", exact: true }));
+  const editor = screen.getByRole("textbox", { name: "시즌·기간 조건식" });
+  fireEvent.change(editor, { target: { value: "season = 2024\nAND date = 2024-02-30" } });
+  fireEvent.click(screen.getByRole("button", { name: "쿼리 적용" }));
+  expect(screen.getByRole("alert").textContent).toContain("2행 12열");
+  const sample = "season IN (2024, 2025)";
+  fireEvent.change(editor, { target: { value: sample } });
+  fireEvent.click(screen.getByRole("button", { name: "쿼리 적용" }));
+  await waitFor(() =>
+    expect(
+      requests.mock.calls.some(
+        ([url]) => new URL(String(url), "http://localhost").searchParams.get("sample") === sample,
+      ),
+    ).toBe(true),
+  );
+  expect(range.value).toBe("query");
+  expect(screen.getByLabelText("적용된 조건식").textContent).toBe(sample);
+  fireEvent.change(range, { target: { value: "2024" } });
+  await screen.findByText("1구", { exact: true });
+  expect(range.value).toBe("2024");
+  expect(screen.queryByLabelText("적용된 조건식")).toBeNull();
+});
+
 it("shows only applied controls on the terminal tab and restores pitch conditions on return", async () => {
   const fetch = mockOutcomes(undefined, [
     { ...terminalPa({ paId: "left" }), pitcherHand: "L" },
@@ -789,7 +835,7 @@ it("shows only applied controls on the terminal tab and restores pitch condition
   expect(total()).toBe("2");
   expect(screen.queryByRole("button", { name: "초구" })).toBeNull();
   expect(screen.queryByText("투구 조건", { exact: true })).toBeNull();
-  expect(screen.getByText("경기 종류·기간", { exact: true })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "조회 기간" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("종결 투수 손"), { target: { value: "L" } });
   await waitFor(() => {
     const left = screen.getByRole("table", { name: "마지막 공 구종별 타석 결과" });
@@ -808,6 +854,24 @@ it("shows only applied controls on the terminal tab and restores pitch condition
   expect(screen.queryByLabelText("종결 투수 손")).toBeNull();
   expect(current().get("balls")).toBe("0");
   expect(current().get("strikes")).toBe("0");
+});
+
+it("preserves the implicit player and pooled dates when moving through A/B and sample notes", async () => {
+  mockOutcomes();
+  show(
+    "batter",
+    "season=2024&competition=unknown&sample=career&dateFrom=2023-06-01&dateTo=2024-06-30",
+  );
+  await screen.findByText("1구", { exact: true });
+  fireEvent.click(screen.getByRole("tab", { name: "기간 비교" }));
+  await screen.findByLabelText("기간 A 시즌");
+  expect(screen.queryByRole("group", { name: "조회 기간" })).toBeNull();
+  const params = new URLSearchParams(screen.getByLabelText("현재 주소").textContent ?? "");
+  expect(params.get("batter")).toBe("b1");
+  expect(params.get("dateFrom")).toBe("2023-06-01");
+  fireEvent.click(screen.getByRole("tab", { name: "표본 기준" }));
+  expect(screen.queryByRole("button", { name: "상세 쿼리" })).toBeNull();
+  expect(screen.getByText(/통산.*2023-06-01 ~ 2024-06-30/)).toBeTruthy();
 });
 
 it("restores selected tabs from the URL and opens A/B controls without issuing a comparison request", async () => {
@@ -916,9 +980,9 @@ it("restores advanced filters, preserves URL scope through disclosure and compar
   });
   show("pitcher", initial.toString());
   await screen.findByRole("table", { name: "구종별 반응" });
-  const scope = detailsFor("경기 종류·기간");
-  fireEvent.click(scope.trigger);
-  expect(scope.details.open).toBe(true);
+  const period = screen.getByRole("group", { name: "조회 기간" });
+  const tabs = screen.getByRole("tablist", { name: "세부 분석" });
+  expect(tabs.compareDocumentPosition(period) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const filters = detailsFor("투구 조건");
   expect(filters.details.open).toBe(false);
   fireEvent.click(filters.trigger);

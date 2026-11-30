@@ -2841,6 +2841,121 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     expect((await readLeaguePitchUsage(pool, { ...query, competition: "regular" })).types).toEqual(
       [],
     );
+    const profile = new BatterProfileRepository(pool);
+    const career = await profile.analyze({ ...query, sample: "career" }, "a1");
+    expect(career.total.pitches).toBe(12);
+    await pool.query(`INSERT INTO catalog.player_identities (identity_key,provider,external_player_id,player_id,resolution_kind)
+      SELECT 'naver:course-alias','naver','course-alias',player_id,'exact_external_and_name'
+      FROM catalog.player_identities WHERE provider='naver' AND external_player_id='a1'`);
+    const aliased = await profile.analyze({ ...query, sample: "career" }, "course-alias");
+    expect(aliased.sourceIds).toEqual(["a1", "course-alias"]);
+    expect(aliased.total.pitches).toBe(12);
+    expect(aliased.plateAppearances.total.ab).toBe(3);
+    const sample = "season=2023 OR season=2024 AND date>=2024-06-02 OR season=2023";
+    const selected = await profile.analyze({ ...query, sample }, "a1");
+    expect(selected.scope.sample).toBe(sample);
+    expect(selected.total.pitches).toBe(8);
+    expect(selected.plateAppearances.total.ab).toBe(2);
+    const pooled = { ...query, sample };
+    const statistics = new PlayerStatisticsRepository(pool);
+    const recordQuery = { ...query, player: "naver:a1", role: "batter" } as const;
+    const careerRecords = await statistics.playerSeasons({
+      player: recordQuery.player,
+      competition: query.competition,
+    });
+    expect(careerRecords.careerBatting).toMatchObject({
+      games: 3,
+      plateAppearances: 3,
+      atBats: 3,
+      hits: 0,
+      avg: 0,
+    });
+    expect(careerRecords.batting.map(({ season, games }) => [season, games])).toEqual([
+      [2024, 2],
+      [2023, 1],
+    ]);
+    const careerPitching = await statistics.playerSeasons({
+      player: "naver:hp1",
+      competition: query.competition,
+    });
+    expect(careerPitching.careerPitching).toMatchObject({
+      games: 3,
+      pitches: 12,
+      strikeouts: 3,
+      era: null,
+    });
+    const logs = await statistics.playerGames({
+      ...recordQuery,
+      sample: "career",
+      dateFrom: "2023-06-01",
+      dateTo: "2024-06-01",
+    });
+    expect(logs.rows.map(({ gameDate }) => gameDate)).toEqual(["2024-06-01", "2023-06-01"]);
+    const splits = await statistics.playerSplits({
+      ...recordQuery,
+      sample,
+      split: "venue",
+      countFor: "away",
+    });
+    expect(splits.rows.find(({ bucket }) => bucket === "away")?.plateAppearances).toBe(2);
+    expect(splits.byCount?.reduce((n, row) => n + row.plateAppearances, 0)).toBe(2);
+    const location = new PitchLocationRepository(pool);
+    expect((await location.analyze(pooled, "hp1")).total.pitches).toBe(8);
+    expect((await location.countFlow(pooled, "hp1")).scopePitches).toBe(8);
+    expect((await profile.countFlow(pooled, "course-alias")).scopePitches).toBe(8);
+    const pitchers = new PitchAnalysisRepository(pool);
+    expect(
+      (await pitchers.catalog(2024, { competition: query.competition, sample })).pitchers,
+    ).toMatchObject([{ pitcherId: "hp1", pitches: 8 }]);
+    const matchups = new MatchupRepository(pool);
+    const pair = { ...pooled, pitcherId: "hp1", batterId: "course-alias" };
+    const profiles = new PlayerBattingProfileRepository(pool);
+    for (const [gameId, season] of [
+      [original.metadata.gameId, 2024],
+      ["analysis-2023-hp1", 2023],
+      ["league-pitch-order-2024", 2024],
+    ] as const) {
+      await profiles.importDataset({
+        gameId,
+        season,
+        sourceBundleHash: original.source.sourceBundleHash,
+        observations: [
+          {
+            playerId: "a1",
+            battingSide: "R",
+            rawValue: "우타",
+            endpoint: "lineup",
+            sourcePath: "fullLineUp[0].batsThrows",
+          },
+        ],
+      });
+    }
+    const direct = await matchups.direct(pair);
+    expect(direct.direct.pitches).toBe(8);
+    expect(direct.batting.plateAppearances).toBe(2);
+    expect(direct.sourceIds?.batter).toEqual(["a1", "course-alias"]);
+    const observed = await matchups.analyze(pair);
+    expect(observed.directPlateAppearances).toEqual(direct.directPlateAppearances);
+    expect(observed.similar.pitches).toBe(8);
+    expect(observed.conditions.reduce((n, row) => n + row.targetPitcherPitches, 0)).toBe(8);
+    const opponents = await matchups.opponents({
+      ...pooled,
+      role: "batter",
+      playerId: "course-alias",
+    });
+    expect(opponents.players.find(({ id }) => id === "hp1")).toMatchObject({
+      pitches: 8,
+      plateAppearances: 2,
+    });
+    expect((await readLeaguePitchUsage(pool, { ...query, sample }, cache)).types).toEqual([
+      { pitchType: "직구", pitches: 6 },
+      { pitchType: "슬라이더", pitches: 4 },
+      { pitchType: "커브", pitches: 2 },
+    ]);
+    const catalog = new BatterDisciplineRepository(pool, { getOrCreate: (_key, load) => load() });
+    expect((await catalog.catalog(2024, { competition: "unknown", sample })).batters).toMatchObject(
+      [{ batterId: "a1", pitches: 8 }],
+    );
     expect(await readLeaguePitchUsage(pool, query, cache)).toEqual(before);
     const draft = await store.loadCorrectionDraft(original.metadata.gameId, 1);
     await store.importRevision(

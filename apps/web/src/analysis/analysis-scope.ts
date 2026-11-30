@@ -1,7 +1,7 @@
 import {
-  AnalysisScopeQuerySchema,
+  AnalysisSampleScopeQuerySchema,
   defaultAnalysisCompetition,
-  resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   type AnalysisScopeOptions,
 } from "@kbo/contracts";
 import { Value } from "@sinclair/typebox/value";
@@ -24,15 +24,16 @@ export function analysisScopeParams(params: URLSearchParams): URLSearchParams {
 export function scopeFromParams(
   season: number,
   params: URLSearchParams,
+  sample?: string,
 ): { options: AnalysisScopeOptions; error: string | null } {
   const candidate = {
     season,
     ...Object.fromEntries(analysisScopeParams(params)),
   };
-  if (!Value.Check(AnalysisScopeQuerySchema, candidate))
+  if (!Value.Check(AnalysisSampleScopeQuerySchema, candidate))
     return { options: {}, error: "분석 범위가 올바르지 않습니다." };
   try {
-    resolveAnalysisScope(candidate);
+    resolveAnalysisSampleScope({ ...candidate, ...(sample === undefined ? {} : { sample }) });
   } catch (error) {
     return { options: {}, error: error instanceof Error ? error.message : "잘못된 분석 범위" };
   }

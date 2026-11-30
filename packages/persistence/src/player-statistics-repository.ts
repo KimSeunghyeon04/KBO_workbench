@@ -5,7 +5,7 @@ import {
   type AnalysisReadSnapshot,
 } from "./analysis-snapshot.js";
 import { createHash } from "node:crypto";
-import { Type } from "@sinclair/typebox";
+import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import type { Pool, PoolClient } from "pg";
 import {
@@ -13,6 +13,7 @@ import {
   defaultAnalysisCompetition,
   InvalidAnalysisScopeError,
   resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   BattingStatisticsQuerySchema,
   PitchingStatisticsQuerySchema,
   BattingStatisticsTotalsSchema,
@@ -21,6 +22,8 @@ import {
   PitchingStatisticsResponseSchema,
   PlayerSeasonBattingTotalsSchema,
   PlayerSeasonPitchingTotalsSchema,
+  PlayerCareerBattingTotalsSchema,
+  PlayerCareerPitchingTotalsSchema,
   PlayerSeasonStatisticsQuerySchema,
   PlayerGameRecordsQuerySchema,
   PlayerGameBattingRowSchema,
@@ -64,6 +67,7 @@ import {
   ANALYSIS_GAME_WHERE,
   OPTIONAL_SEASON_ANALYSIS_GAME_WHERE,
   analysisScopeParameters,
+  analysisGameSelection,
   analysisSourceHash,
 } from "./analysis-scope.js";
 
@@ -94,12 +98,12 @@ function playerGameFactsFrom(
   kind: "batting" | "pitching",
   player: keyof typeof gameFactPlayers,
   joins = "",
-  allowAllSeasons = false,
+  where = ANALYSIS_GAME_WHERE,
 ) {
   return `FROM analytics.current_player_game_${kind} f
     JOIN analytics.current_analysis_games r USING(game_id,revision)
     ${joins}
-    WHERE ${allowAllSeasons ? OPTIONAL_SEASON_ANALYSIS_GAME_WHERE : ANALYSIS_GAME_WHERE}${gameFactPlayers[player]}`;
+    WHERE ${where}${gameFactPlayers[player]}`;
 }
 
 const battingTotalsSql = `count(DISTINCT game_id)::integer AS games,
@@ -231,13 +235,13 @@ const pitchingSql = `WITH selected AS (SELECT ${identity},f.*
 function playerSeasonSql(kind: "batting" | "pitching", bySource: boolean) {
   const totals =
     kind === "batting"
-      ? `SELECT season,${battingTotalsSql} FROM selected GROUP BY season`
+      ? `SELECT season,${battingTotalsSql} FROM selected GROUP BY GROUPING SETS ((season), ())`
       : `SELECT season,${pitchingTotalsSql} FROM (
            SELECT season,${pitchingGameTotalsSql} FROM selected GROUP BY season,game_id
-         ) per_game GROUP BY season`;
+         ) per_game GROUP BY GROUPING SETS ((season), ())`;
   return `WITH selected AS (
     SELECT f.*,r.season,r.game_date,t.team_id,t.team_name
-    ${playerGameFactsFrom(kind, bySource ? "source" : "canonical", gameTeamJoin, true)}
+    ${playerGameFactsFrom(kind, bySource ? "source" : "canonical", gameTeamJoin, OPTIONAL_SEASON_ANALYSIS_GAME_WHERE)}
   ), clubs AS (
     SELECT season,team_id,min(team_name COLLATE "C") AS name,min(game_date) AS first_date
     FROM selected GROUP BY season,team_id
@@ -245,11 +249,32 @@ function playerSeasonSql(kind: "batting" | "pitching", bySource: boolean) {
     SELECT season,array_agg(name ORDER BY first_date,team_id COLLATE "C") AS teams
     FROM clubs GROUP BY season
   ), totals AS (${totals})
-  SELECT totals.*,season_clubs.teams FROM totals JOIN season_clubs USING(season)
-  ORDER BY season DESC`;
+  SELECT totals.*,season_clubs.teams FROM totals LEFT JOIN season_clubs USING(season)
+  WHERE totals.games > 0 AND (season IS NOT NULL OR $1::integer IS NULL)
+  ORDER BY season DESC NULLS LAST`;
 }
 
-function playerGamesSql(role: PlayerGameRecordsQuery["role"], bySource: boolean) {
+function playerSeasonTotals<Season extends TSchema, Career extends TSchema>(
+  rows: Record<string, unknown>[],
+  seasonSchema: Season,
+  careerSchema: Career,
+) {
+  const seasons: Static<Season>[] = [];
+  let career: Static<Career> | undefined;
+  for (const row of rows) {
+    if (row.season === null) {
+      const { season, teams, ...totals } = row;
+      void season;
+      void teams;
+      career = Value.Decode(careerSchema, totals);
+    } else {
+      seasons.push(Value.Decode(seasonSchema, row));
+    }
+  }
+  return { seasons, career };
+}
+
+function playerGamesSql(role: PlayerGameRecordsQuery["role"], bySource: boolean, where: string) {
   const kind = role === "batter" ? "batting" : "pitching";
   const batting = `sum(plate_appearances)::integer AS "plateAppearances",sum(at_bats)::integer AS "atBats",
     sum(home_runs)::integer AS "homeRuns"`;
@@ -269,15 +294,20 @@ function playerGamesSql(role: PlayerGameRecordsQuery["role"], bySource: boolean)
       `${gameTeamJoin}
        JOIN workbench.game_team_snapshots opponent
          ON opponent.game_id=f.game_id AND opponent.revision=f.revision AND opponent.side<>f.side`,
+      where,
     )}
     GROUP BY f.game_id,f.revision,r.game_date
     ORDER BY r.game_date DESC,f.game_id COLLATE "C" DESC`;
 }
 
-function leagueTotalsSql(role: PlayerGameRecordsQuery["role"], bySource: boolean | undefined) {
+function leagueTotalsSql(
+  role: PlayerGameRecordsQuery["role"],
+  bySource: boolean | undefined,
+  where: string,
+) {
   const kind = role === "batter" ? "batting" : "pitching";
   const subject = bySource === undefined ? "all" : bySource ? "source" : "canonical";
-  const selected = `SELECT f.* ${playerGameFactsFrom(kind, subject)}`;
+  const selected = `SELECT f.* ${playerGameFactsFrom(kind, subject, "", where)}`;
   return role === "batter"
     ? `SELECT ${battingTotalsSql} FROM (${selected}) selected HAVING count(*)>0`
     : `WITH selected AS (${selected}), per_game AS (
@@ -294,9 +324,10 @@ async function readLeagueTotals(
   role: PlayerGameRecordsQuery["role"],
   scope: AnalysisScope,
 ): Promise<LeagueTotals | null> {
+  const selection = analysisGameSelection(scope);
   const { rows } = await client.query<Record<string, unknown>>(
-    leagueTotalsSql(role, undefined),
-    analysisScopeParameters(scope),
+    leagueTotalsSql(role, undefined, selection.where),
+    selection.parameters,
   );
   if (rows[0] === undefined) return null;
   return role === "batter"
@@ -325,7 +356,7 @@ const splitAppearance = Type.Object(
   { additionalProperties: false },
 );
 
-function playerSplitSql({ role, source, split, countFor }: PlayerSplitQuery) {
+function playerSplitSql({ role, source, split, countFor }: PlayerSplitQuery, where: string) {
   const hand = split === "hand";
   const batterHand = hand && role === "pitcher";
   const terminalPitch = batterHand || countFor !== undefined;
@@ -335,7 +366,7 @@ function playerSplitSql({ role, source, split, countFor }: PlayerSplitQuery) {
   return `WITH selected_pas AS (
     SELECT f.*,f.start_event_id AS pa_id FROM analytics.current_plate_appearances f
     JOIN analytics.current_analysis_games r USING(game_id,revision)
-    WHERE ${ANALYSIS_GAME_WHERE} AND ${selectedStatPlayer(source !== undefined, role)}
+    WHERE ${where} AND ${selectedStatPlayer(source !== undefined, role)}
       AND f.completed AND f.${credited}
   )${terminalPitch ? `, ${lastPitchesCteSql}` : ""}
   SELECT f.game_id AS "gameId",f.revision,
@@ -390,12 +421,13 @@ export class PlayerStatisticsRepository {
   public async playerGames(input: PlayerGameRecordsQuery): Promise<PlayerGameRecordsResponse> {
     const query = Value.Decode(PlayerGameRecordsQuerySchema, input);
     const { player, source, role, ...options } = query;
-    const scope = resolveAnalysisScope(options);
+    const scope = resolveAnalysisSampleScope(options);
+    const selection = analysisGameSelection(scope);
     const { rows } = await withAnalysisSnapshot(this.pool, (client) =>
-      client.query<Record<string, unknown>>(playerGamesSql(role, source !== undefined), [
-        ...analysisScopeParameters(scope),
-        player,
-      ]),
+      client.query<Record<string, unknown>>(
+        playerGamesSql(role, source !== undefined, selection.where),
+        [...selection.parameters, player],
+      ),
     );
     return role === "batter"
       ? { query, scope, role, rows: Value.Decode(Type.Array(PlayerGameBattingRowSchema), rows) }
@@ -404,15 +436,15 @@ export class PlayerStatisticsRepository {
   public async playerLeague(input: PlayerGameRecordsQuery): Promise<PlayerLeagueResponse> {
     const query = Value.Decode(PlayerGameRecordsQuerySchema, input);
     const { player, source, role, ...options } = query;
-    const scope = resolveAnalysisScope(options);
-    const parameters = analysisScopeParameters(scope);
+    const scope = resolveAnalysisSampleScope(options);
+    const { parameters, where } = analysisGameSelection(scope);
     const { playerTotals, leagueTotals } = await withAnalysisSnapshot(this.pool, async (client) => {
       const manifest = await analysisSourceHash(client, scope);
       const playerTotals = (
-        await client.query<Record<string, unknown>>(leagueTotalsSql(role, source !== undefined), [
-          ...parameters,
-          player,
-        ])
+        await client.query<Record<string, unknown>>(
+          leagueTotalsSql(role, source !== undefined, where),
+          [...parameters, player],
+        )
       ).rows[0];
       const key = `${role}:${manifest}`;
       let reference = this.leagueReferences.get(key);
@@ -466,12 +498,13 @@ export class PlayerStatisticsRepository {
     const buckets: readonly PlayerSplitBucket[] = playerSplitBuckets[split];
     if (countFor !== undefined && !buckets.includes(countFor))
       throw new InvalidAnalysisScopeError("카운트별로 볼 상황을 현재 비교 기준에서 선택하세요.");
-    const scope = resolveAnalysisScope(options);
+    const scope = resolveAnalysisSampleScope(options);
+    const selection = analysisGameSelection(scope);
     const appearances = await withAnalysisSnapshot(this.pool, async (client) => {
-      const { rows } = await client.query<Record<string, unknown>>(playerSplitSql(query), [
-        ...analysisScopeParameters(scope),
-        player,
-      ]);
+      const { rows } = await client.query<Record<string, unknown>>(
+        playerSplitSql(query, selection.where),
+        [...selection.parameters, player],
+      );
       const captured = Value.Decode(Type.Array(splitAppearance), rows);
       const handFor =
         split === "hand" && role === "batter"
@@ -531,58 +564,77 @@ export class PlayerStatisticsRepository {
       player,
     ];
     const bySource = sourceRole !== undefined;
-    const { batting, pitching, battingReferences, pitchingAllowed, fipReferences } =
-      await withAnalysisSnapshot(this.pool, async (client) => {
-        const batting =
-          sourceRole === "pitcher"
-            ? []
-            : Value.Decode(
-                Type.Array(PlayerSeasonBattingTotalsSchema),
-                (
-                  await client.query<Record<string, unknown>>(
-                    playerSeasonSql("batting", bySource),
-                    parameters,
-                  )
-                ).rows,
-              );
-        const pitching =
-          sourceRole === "batter"
-            ? []
-            : Value.Decode(
-                Type.Array(PlayerSeasonPitchingTotalsSchema),
-                (
-                  await client.query<Record<string, unknown>>(
-                    playerSeasonSql("pitching", bySource),
-                    parameters,
-                  )
-                ).rows,
-              );
-        const battingReferences =
-          competition === "regular"
-            ? await readBattingValueReferences(
-                client,
-                [...batting, ...pitching].map((row) => row.season),
+    const {
+      batting,
+      pitching,
+      careerBatting,
+      careerPitching,
+      battingReferences,
+      pitchingAllowed,
+      fipReferences,
+    } = await withAnalysisSnapshot(this.pool, async (client) => {
+      const { seasons: batting, career: careerBatting } = playerSeasonTotals(
+        sourceRole === "pitcher"
+          ? []
+          : (
+              await client.query<Record<string, unknown>>(
+                playerSeasonSql("batting", bySource),
+                parameters,
               )
-            : undefined;
-        const fipReferences =
-          competition === "regular"
-            ? await readFipReferences(
-                client,
-                pitching.map((row) => row.season),
+            ).rows,
+        PlayerSeasonBattingTotalsSchema,
+        PlayerCareerBattingTotalsSchema,
+      );
+      const { seasons: pitching, career: careerPitching } = playerSeasonTotals(
+        sourceRole === "batter"
+          ? []
+          : (
+              await client.query<Record<string, unknown>>(
+                playerSeasonSql("pitching", bySource),
+                parameters,
               )
-            : undefined;
-        const pitchingAllowed = await readSeasonOpposingBatting(
-          client,
-          parameters,
-          bySource,
-          pitching.flatMap(({ season: year }) =>
-            battingReferences?.has(year) || fipReferences?.has(year) ? [year] : [],
-          ),
-        );
-        return { batting, pitching, battingReferences, pitchingAllowed, fipReferences };
-      });
+            ).rows,
+        PlayerSeasonPitchingTotalsSchema,
+        PlayerCareerPitchingTotalsSchema,
+      );
+      const battingReferences =
+        competition === "regular"
+          ? await readBattingValueReferences(
+              client,
+              [...batting, ...pitching].map((row) => row.season),
+            )
+          : undefined;
+      const fipReferences =
+        competition === "regular"
+          ? await readFipReferences(
+              client,
+              pitching.map((row) => row.season),
+            )
+          : undefined;
+      const pitchingAllowed = await readSeasonOpposingBatting(
+        client,
+        parameters,
+        bySource,
+        pitching.flatMap(({ season: year }) =>
+          battingReferences?.has(year) || fipReferences?.has(year) ? [year] : [],
+        ),
+      );
+      return {
+        batting,
+        pitching,
+        careerBatting,
+        careerPitching,
+        battingReferences,
+        pitchingAllowed,
+        fipReferences,
+      };
+    });
     return {
       query,
+      ...(careerBatting === undefined ? {} : { careerBatting: battingStatistics(careerBatting) }),
+      ...(careerPitching === undefined
+        ? {}
+        : { careerPitching: pitchingStatistics(careerPitching) }),
       batting: batting.map((row) => ({
         ...battingStatistics(row),
         relativeBattingValue: relativeBattingValue(row, battingReferences?.get(row.season)),

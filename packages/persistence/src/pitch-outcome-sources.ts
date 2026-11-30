@@ -6,8 +6,7 @@ import {
   ANALYSIS_COMPETITION_DATASET,
   ANALYSIS_SOURCE_COLUMNS,
   analysisManifestHash,
-  analysisScopeParameters,
-  scopedAnalysisGamesSql,
+  analysisGameSelection,
 } from "./analysis-scope.js";
 
 const sourceSchema = Type.Object(
@@ -25,9 +24,10 @@ export async function readPitchOutcomeSources(
   scope: AnalysisScope,
   pair?: { batterId: string; pitcherId: string },
 ) {
+  const selection = analysisGameSelection(scope);
   const result = await client.query<Record<string, unknown>>(
     `WITH selected_games AS MATERIALIZED (
-      ${scopedAnalysisGamesSql(
+      ${selection.games(
         "r.game_id,r.revision,r.document_hash,r.competition,r.competition_dataset_hash,r.source_bundle_hash,r.season",
       )}
     ), supplements AS (
@@ -71,10 +71,7 @@ export async function readPitchOutcomeSources(
       (SELECT jsonb_agg(jsonb_build_array(version,checksum) ORDER BY version COLLATE "C")
         FROM workbench.schema_migrations)
     )::text,'UTF8')),'hex') AS supplements`,
-    [
-      ...analysisScopeParameters(scope),
-      ...(pair === undefined ? [] : [pair.batterId, pair.pitcherId]),
-    ],
+    [...selection.parameters, ...(pair === undefined ? [] : [pair.batterId, pair.pitcherId])],
   );
   const { sources, dataset, supplements } = Value.Decode(sourceSchema, result.rows[0]);
   return { manifest: analysisManifestHash(scope, sources, dataset), supplements };

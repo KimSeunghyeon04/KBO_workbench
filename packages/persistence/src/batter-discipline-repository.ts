@@ -1,10 +1,11 @@
 import { withAnalysisReadSnapshot, type AnalysisReadSnapshot } from "./analysis-snapshot.js";
 import {
   resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   type AnalysisScope,
   type AnalysisScopeOptions,
 } from "@kbo/contracts";
-import { analysisScopeParameters } from "./analysis-scope.js";
+import { analysisGameSelection, analysisScopeParameters } from "./analysis-scope.js";
 import { setImmediate } from "node:timers/promises";
 import {
   DisciplineCatalogSchema,
@@ -39,12 +40,13 @@ export class BatterDisciplineRepository {
 
   public async catalog(
     season: number,
-    options: AnalysisScopeOptions = {},
+    options: AnalysisScopeOptions & { sample?: string } = {},
   ): Promise<DisciplineCatalog> {
-    const scope = resolveAnalysisScope({ season, ...options });
+    const scope = resolveAnalysisSampleScope({ season, ...options });
+    const selection = analysisGameSelection(scope);
     const result = await this.pool.query<Record<string, unknown>>(
-      analysisPitchCatalogSql("batter"),
-      analysisScopeParameters(scope),
+      analysisPitchCatalogSql("batter", selection.games, scope.sample !== undefined),
+      selection.parameters,
     );
     return Value.Decode(DisciplineCatalogSchema, { season, scope, batters: result.rows });
   }

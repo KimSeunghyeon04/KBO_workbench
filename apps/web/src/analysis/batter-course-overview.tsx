@@ -236,6 +236,9 @@ export function BatterCourseOverview({
       </div>
       <section className="batter-course-summary" aria-label="요약">
         <h2>요약</h2>
+        {data.sampleSeasons !== undefined && data.sampleSeasons.length > 0 && (
+          <p className="analysis-caption">수집 표본 {data.sampleSeasons.join(" · ")} 시즌</p>
+        )}
         <dl>
           {summaryValues(section, data).map(({ label, value, caption }) => (
             <div key={label}>

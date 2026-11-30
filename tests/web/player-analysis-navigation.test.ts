@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { resolveAnalysisScope, type PlayerDirectoryEntry } from "@kbo/contracts";
 import { createAnalysisQueryClient } from "../helpers/analysis-query-client.js";
 import { PlayerAnalysisFrame } from "../../apps/web/src/analysis/player-analysis-frame.js";
+import { PlayerReportPeriod } from "../../apps/web/src/analysis/player-report-period.js";
 import {
   playerNavigationScope,
   playerAnalysisHref,
+  playerReportSampleMode,
 } from "../../apps/web/src/analysis/player-analysis-navigation.js";
 import {
   pitcherCatalogQueryOptions,
@@ -28,11 +30,18 @@ afterEach(() => {
 function CurrentLocation() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const mode = playerReportSampleMode(location.pathname, params);
   return createElement(
     "div",
     null,
     createElement("output", { "aria-label": "현재 주소" }, location.pathname + location.search),
     createElement("button", { onClick: () => navigate(-1) }, "뒤로"),
+    mode &&
+      createElement(PlayerReportPeriod, {
+        mode,
+        players: location.pathname === "/analysis/matchups" ? { pitcher: "p1" } : {},
+      }),
   );
 }
 
@@ -155,23 +164,32 @@ it("carries the selected player and explicit scope across features, drops featur
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("edits the common scope above the report tabs and retains it when moving between them", async () => {
+it("opens report-specific period controls below the tabs and preserves an explicit seasonal range", async () => {
   show("/analysis/player-statistics?season=2025&player=naver%3Ab1&playerRole=batter");
   const user = userEvent.setup();
-  const scope = screen.getByText("경기 종류·기간", { exact: true });
   const nav = screen.getByRole("navigation", { name: "선수 기록 보기" });
-  expect(scope.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+  expect(screen.queryByRole("group", { name: "조회 기간" })).toBeNull();
+  await user.click(within(nav).getByRole("link", { name: "경기별" }));
+  const scope = screen.getByRole("group", { name: "조회 기간" });
+  expect(nav.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
-  await user.click(scope);
+  expect(screen.getByLabelText("분석 시즌")).toHaveProperty("value", "career");
+  expect(screen.queryByRole("button", { name: "상세 쿼리" })).toBeNull();
+  await user.selectOptions(screen.getByLabelText("분석 시즌"), "2025");
   await user.selectOptions(screen.getByLabelText("경기 종류"), "postseason");
   fireEvent.change(screen.getByLabelText("분석 시작일"), { target: { value: "2025-10-01" } });
-  for (const name of ["경기별", "상황별", "구종·코스", "맞대결", "기본 기록"]) {
+  for (const name of ["상황별", "구종·코스", "맞대결", "기본 기록"]) {
     await user.click(within(nav).getByRole("link", { name }));
     const url = new URL(screen.getByLabelText("현재 주소").textContent ?? "", "http://localhost");
     expect(url.searchParams.get("competition")).toBe("postseason");
     expect(url.searchParams.get("dateFrom")).toBe("2025-10-01");
-    expect(screen.getByLabelText("분석 시작일")).toHaveProperty("value", "2025-10-01");
+    if (name === "기본 기록") {
+      expect(screen.queryByLabelText("분석 시작일")).toBeNull();
+    } else {
+      expect(screen.getByLabelText("분석 시작일")).toHaveProperty("value", "2025-10-01");
+      expect(screen.getByRole("button", { name: "상세 쿼리" })).toBeTruthy();
+    }
   }
 });
 

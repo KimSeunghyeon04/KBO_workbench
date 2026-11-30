@@ -3,7 +3,7 @@ import {
   ApiErrorSchema,
   PitchAnalysisCatalogSchema,
   PitchAnalysisPitcherParamsSchema,
-  PitchAnalysisQuerySchema,
+  AnalysisSampleScopeQuerySchema,
   PitchAnalysisDetailQuerySchema,
   PitchAnalysisResponseSchema,
   type PitchAnalysisSample,
@@ -96,7 +96,7 @@ export const pitchAnalysisRoutes: FastifyPluginAsyncTypebox<Options> = async (ap
     "/api/v2/analysis/pitch-shape",
     {
       schema: {
-        querystring: PitchAnalysisQuerySchema,
+        querystring: AnalysisSampleScopeQuerySchema,
         response: { 200: PitchAnalysisCatalogSchema, 400: ApiErrorSchema, 500: ApiErrorSchema },
       },
     },

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import {
   ApiErrorSchema,
-  AnalysisScopeQuerySchema,
+  AnalysisSampleScopeQuerySchema,
   DisciplineCatalogSchema,
   DisciplineParamsSchema,
   DisciplineQuerySchema,
@@ -117,7 +117,7 @@ export const batterDisciplineRoutes: FastifyPluginAsyncTypebox<Options> = async 
     "/api/v2/analysis/batter-discipline",
     {
       schema: {
-        querystring: AnalysisScopeQuerySchema,
+        querystring: AnalysisSampleScopeQuerySchema,
         response: { 200: DisciplineCatalogSchema, 400: ApiErrorSchema, 500: ApiErrorSchema },
       },
     },

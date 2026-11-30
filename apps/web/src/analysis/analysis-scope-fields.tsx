@@ -9,7 +9,7 @@ export const competitionLabels = {
   unknown: "경기 종류 미상",
 } satisfies Record<AnalysisScope["competition"], string>;
 
-export function analysisScopeSummary(params: URLSearchParams): string {
+export function analysisScopeSummary(params: URLSearchParams, showPeriod = true): string {
   const competition =
     Object.entries(competitionLabels).find(
       ([key]) => key === (selectedAnalysisCompetition(params) ?? defaultAnalysisCompetition),
@@ -18,14 +18,16 @@ export function analysisScopeSummary(params: URLSearchParams): string {
     params.has("dateFrom") || params.has("dateTo")
       ? `${params.get("dateFrom") ?? "시즌 시작"} ~ ${params.get("dateTo") ?? "시즌 끝"}`
       : "시즌 전체";
-  return `${competition} · ${period}`;
+  return showPeriod ? `${competition} · ${period}` : competition;
 }
 export function AnalysisScopeFields({
   params,
   onChange,
+  showDates = true,
 }: {
   params: URLSearchParams;
   onChange: (key: string, value: string) => void;
+  showDates?: boolean;
 }) {
   return (
     <>
@@ -43,24 +45,28 @@ export function AnalysisScopeFields({
           ))}
         </select>
       </label>
-      <label>
-        시작일
-        <input
-          aria-label="분석 시작일"
-          type="date"
-          value={params.get("dateFrom") ?? ""}
-          onChange={(event) => onChange("dateFrom", event.target.value)}
-        />
-      </label>
-      <label>
-        종료일
-        <input
-          aria-label="분석 종료일"
-          type="date"
-          value={params.get("dateTo") ?? ""}
-          onChange={(event) => onChange("dateTo", event.target.value)}
-        />
-      </label>
+      {showDates && (
+        <>
+          <label>
+            시작일
+            <input
+              aria-label="분석 시작일"
+              type="date"
+              value={params.get("dateFrom") ?? ""}
+              onChange={(event) => onChange("dateFrom", event.target.value)}
+            />
+          </label>
+          <label>
+            종료일
+            <input
+              aria-label="분석 종료일"
+              type="date"
+              value={params.get("dateTo") ?? ""}
+              onChange={(event) => onChange("dateTo", event.target.value)}
+            />
+          </label>
+        </>
+      )}
     </>
   );
 }

@@ -74,6 +74,7 @@ function profile(query: BatterProfileQuery, batterId: string, snapshot: PitchOut
       snapshot.sourceHash,
       snapshot.rows,
       snapshot.plateAppearances,
+      snapshot.actorIds,
     ),
   );
 }

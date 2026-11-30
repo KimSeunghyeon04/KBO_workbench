@@ -6,7 +6,7 @@ const strict = { additionalProperties: false } as const;
 const nullableDifference = Type.Union([Type.Number({ minimum: -1, maximum: 1 }), Type.Null()]);
 export const PitchLocationComparisonQuerySchema = Type.Object(
   {
-    ...PitchOutcomeQuerySchema.properties,
+    ...Type.Omit(PitchOutcomeQuerySchema, ["sample"]).properties,
     compareSeason: PitchOutcomeQuerySchema.properties.season,
     compareDateFrom: PitchOutcomeQuerySchema.properties.dateFrom,
     compareDateTo: PitchOutcomeQuerySchema.properties.dateTo,

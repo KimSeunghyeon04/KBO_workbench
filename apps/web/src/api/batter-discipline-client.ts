@@ -1,4 +1,4 @@
-import { resolveAnalysisScope, type AnalysisScopeOptions } from "@kbo/contracts";
+import { resolveAnalysisSampleScope, type AnalysisScopeOptions } from "@kbo/contracts";
 import {
   canonicalStringify,
   DisciplineCatalogSchema,
@@ -12,7 +12,7 @@ import { requestJson } from "./transport";
 export async function getDisciplineCatalog(
   season: number,
   signal: AbortSignal,
-  options: AnalysisScopeOptions = {},
+  options: AnalysisScopeOptions & { sample?: string } = {},
 ) {
   const result = Value.Decode(
     DisciplineCatalogSchema,
@@ -24,7 +24,7 @@ export async function getDisciplineCatalog(
   if (
     result.season !== season ||
     canonicalStringify(result.scope) !==
-      canonicalStringify(resolveAnalysisScope({ season, ...options }))
+      canonicalStringify(resolveAnalysisSampleScope({ season, ...options }))
   )
     throw new Error("선구안 시즌이 요청과 일치하지 않습니다.");
   return result;

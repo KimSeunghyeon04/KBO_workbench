@@ -20,6 +20,7 @@ import {
   playerRecordId,
   playerReportTabPath,
   playerReportTabs,
+  playerReportSampleMode,
   playerRoleForRecord,
   playerRoleForPath,
   playerSplitsPath,
@@ -27,14 +28,9 @@ import {
   type PlayerReportTab,
 } from "./player-analysis-navigation";
 import { PlayerAnalysisSearch } from "./player-analysis-search";
-import { PlayerRecordConditions } from "./player-record-conditions";
 import { findDirectoryPlayer, playerCareer, usePlayerDirectory } from "./player-directory";
 import { analysisScopeSummary } from "./analysis-scope-fields";
-import {
-  analysisScopeSearch,
-  changeAnalysisParams,
-  type AnalysisPlayerSelection,
-} from "./analysis-scope";
+import { analysisScopeSearch, type AnalysisPlayerSelection } from "./analysis-scope";
 import "../styles/player-analysis-frame.css";
 
 function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: string }) {
@@ -44,6 +40,8 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
   const directory = usePlayerDirectory();
   const defaultSeason = useAnalysisSeason(params.get("season"));
   const scope = playerNavigationScope(path, params, defaultSeason);
+  const { sample } = scope;
+  const catalogScope = { ...scope.options, ...(sample === undefined ? {} : { sample }) };
   const { dateTo, ...scopeWithoutEnd } = scope.options;
   const reportScope =
     path === "/analysis/pitcher-changes" && !params.has("dateTo") ? scopeWithoutEnd : scope.options;
@@ -61,8 +59,8 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
     ReturnType<typeof analysisCatalogPlayers>
   >({
     ...(role === "pitcher"
-      ? pitcherCatalogQueryOptions(scope.season, scope.options)
-      : batterCatalogQueryOptions(scope.season, scope.options)),
+      ? pitcherCatalogQueryOptions(scope.season, catalogScope)
+      : batterCatalogQueryOptions(scope.season, catalogScope)),
     enabled: false,
     select: analysisCatalogPlayers,
   });
@@ -116,16 +114,25 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
     if (params.has(opponent)) return current;
     const { queryKey } =
       opponent === "batter"
-        ? batterCatalogQueryOptions(scope.season, scope.options)
-        : pitcherCatalogQueryOptions(scope.season, scope.options);
+        ? batterCatalogQueryOptions(scope.season, catalogScope)
+        : pitcherCatalogQueryOptions(scope.season, catalogScope);
     const cache = queryClient.getQueryData<PitchAnalysisCatalog | DisciplineCatalog>(queryKey);
     const first = cache && ("batters" in cache ? cache.batters[0] : cache.pitchers[0]);
     if (first) current[opponent] = "batterId" in first ? first.batterId : first.pitcherId;
     return current;
   }
 
-  function openReport(nextPlayer: PlayerDirectoryEntry, season: number) {
-    const validParams = scope.error === null ? params : new URLSearchParams({ playerRole: role });
+  function openReport(nextPlayer: PlayerDirectoryEntry, season: number, current = params) {
+    const validParams =
+      scope.error === null
+        ? new URLSearchParams(current)
+        : new URLSearchParams({ playerRole: role });
+    if (
+      sample !== undefined &&
+      !validParams.has("sample") &&
+      playerReportSampleMode(path, validParams) !== undefined
+    )
+      validParams.set("sample", sample);
     navigate(
       changePlayerReport(path, validParams, nextPlayer, season, scope.season, seasonPlayers()),
       {
@@ -159,22 +166,37 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
     if (tab === "basic" && player) {
       const query = new URLSearchParams(params);
       query.set("playerRole", targetRole);
+      if (sample !== undefined) {
+        query.delete("dateFrom");
+        query.delete("dateTo");
+      }
       return playerBasicHref(player.identity, scope.season, query);
     }
     const targetId =
       playerRecordId(record, targetRole) ??
       (identity === null && targetRole === role ? legacyId : null);
-    return targetId !== null && scope.error === null
-      ? playerAnalysisHref(
-          targetPath,
-          targetRole,
-          targetId,
-          scope.season,
-          reportScope,
-          params,
-          player?.identity,
-        )
-      : null;
+    if (targetId === null || scope.error !== null) return null;
+    const mode = playerReportSampleMode(targetPath, new URLSearchParams());
+    const currentMode = playerReportSampleMode(path, params);
+    const legacyDates = reportScope.dateFrom !== undefined || scope.options.dateTo !== undefined;
+    const nextSample =
+      mode === undefined
+        ? undefined
+        : mode === "games" && sample !== undefined && sample !== "career"
+          ? "career"
+          : (sample ?? (currentMode === undefined && !legacyDates ? "career" : undefined));
+    const href = playerAnalysisHref(
+      targetPath,
+      targetRole,
+      targetId,
+      scope.season,
+      reportScope,
+      params,
+      player?.identity,
+    );
+    return nextSample === undefined
+      ? href
+      : `${href}&${new URLSearchParams({ sample: nextSample })}`;
   }
   const links = playerReportTabs.flatMap(({ tab, label }) => {
     const href = reportHref(tab, reportRole);
@@ -228,40 +250,31 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
           />
         </div>
       </div>
-      <div className="player-analysis-scope">
-        <select
-          className="player-analysis-season"
-          aria-label="분석 시즌"
-          value={scope.season}
-          onChange={(event) => chooseSeason(event.target.value)}
-        >
-          {player ? (
-            <>
-              {!record && (
-                <option value={scope.season} disabled>
-                  {scope.season} 시즌
-                </option>
-              )}
-              {player.seasons.map(({ season }) => (
-                <option key={season} value={season}>
-                  {season} 시즌
-                </option>
-              ))}
-            </>
-          ) : (
-            <AnalysisSeasonOptions season={scope.season} labelSuffix=" 시즌" />
-          )}
-        </select>
-        {primaryReport ? (
-          <PlayerRecordConditions
-            params={params}
-            invalid={scope.error !== null}
-            {...(basic ? { season: scope.season } : {})}
-            change={(key, value) =>
-              setParams(changeAnalysisParams(params, key, value), { preventScrollReset: true })
-            }
-          />
-        ) : (
+      {!primaryReport && (
+        <div className="player-analysis-scope">
+          <select
+            className="player-analysis-season"
+            aria-label="분석 시즌"
+            value={scope.season}
+            onChange={(event) => chooseSeason(event.target.value)}
+          >
+            {player ? (
+              <>
+                {!record && (
+                  <option value={scope.season} disabled>
+                    {scope.season} 시즌
+                  </option>
+                )}
+                {player.seasons.map(({ season }) => (
+                  <option key={season} value={season}>
+                    {season} 시즌
+                  </option>
+                ))}
+              </>
+            ) : (
+              <AnalysisSeasonOptions season={scope.season} labelSuffix=" 시즌" />
+            )}
+          </select>
           <span className="player-analysis-scope-summary">
             {scope.error === null
               ? analysisScopeSummary(
@@ -269,8 +282,8 @@ function PlayerNavigation({ role, path }: { role: PlayerAnalysisRole; path: stri
                 )
               : "조회 범위 확인 필요"}
           </span>
-        )}
-      </div>
+        </div>
+      )}
       {bothRoles && currentTab && (
         <nav className="player-analysis-links player-analysis-secondary" aria-label="선수 역할">
           {(["batter", "pitcher"] as const).map((targetRole) => {

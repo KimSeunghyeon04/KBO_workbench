@@ -9,7 +9,7 @@ import { useAnalysisScope } from "./use-analysis-scope";
 
 export function usePlayerRecordScope() {
   const analysis = useAnalysisScope();
-  const { params, season, scope } = analysis;
+  const { params, season, scope, sample } = analysis;
   const directory = usePlayerDirectory();
   const requestedRole = selectedPlayerRole(params);
   const identity = params.get("player");
@@ -24,6 +24,7 @@ export function usePlayerRecordScope() {
       : {
           season,
           ...scope.options,
+          ...(sample === undefined ? {} : { sample }),
           player: id,
           role,
           ...(identity === null && player === undefined ? { source: "naver" } : {}),

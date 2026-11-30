@@ -901,17 +901,44 @@ try {
   const playerSearch = page.getByRole("searchbox", { name: "\uc120\uc218 \uac80\uc0c9" });
   const playerScope = { season: "2024", competition: "unknown", dateFrom: "2024-06-01", dateTo: "2024-06-01" };
   async function assertPrimaryReportScope() {
-    const editor = page.locator("details.player-analysis-scope-editor");
-    await editor.waitFor();
+    const path = new URL(page.url()).pathname;
+    const heading = {
+      "/analysis/player-statistics": "\uae30\ubcf8 \uae30\ub85d",
+      "/analysis/player-games": "\uacbd\uae30\ubcc4 \uc131\uc801",
+      "/analysis/player-splits": "\uc0c1\ud669\ubcc4 \uc131\uc801",
+      "/analysis/pitch-location": "\ucf54\uc2a4\uc640 \uacb0\uc815\uad6c",
+      "/analysis/batter-profile": "\ubc18\uc751\uacfc \ud0c0\uc11d \uacb0\uacfc",
+      "/analysis/matchups": "\ud22c\ud0c0 \ub9de\ub300\uacb0",
+    }[path];
+    await page.getByRole("heading", { name: heading, level: 1, exact: true }).waitFor();
     await recordNavigation.waitFor();
-    const beforeTabs = await editor.evaluate((element) => {
-      const tabs = element.closest(".player-analysis-context")?.querySelector(".player-analysis-primary");
-      return tabs && Boolean(element.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING);
-    });
-    const dateFields = page.getByLabel("\ubd84\uc11d \uc2dc\uc791\uc77c", { exact: true });
-    if (!beforeTabs || await dateFields.count() !== 1) {
-      throw new Error("Primary reports need one date scope editor above the player tabs.");
+    const picker = page.locator(".player-report-period select.player-analysis-season");
+    if (path === "/analysis/player-statistics") {
+      if (await picker.count()) throw new Error("Basic records showed a period picker.");
+      return;
     }
+    await picker.waitFor();
+    const afterTabs = await picker.evaluate((element) => {
+      const tabs = document.querySelector(".player-analysis-primary");
+      return tabs && Boolean(tabs.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    const queries = await page.getByRole("button", { name: "\uc0c1\uc138 \ucffc\ub9ac", exact: true }).count();
+    if (!afterTabs || queries !== (path === "/analysis/player-games" ? 0 : 1))
+      throw new Error(`${path}: expected the report's period picker below its tabs (afterTabs=${afterTabs}, queries=${queries}).`);
+  }
+  async function applyReportQuery(sample, endpoint) {
+    await page.getByRole("button", { name: "\uc0c1\uc138 \ucffc\ub9ac", exact: true }).click();
+    await page.locator("#player-report-condition").fill(sample);
+    const request = page.waitForResponse((response) => {
+      const target = new URL(response.url());
+      return target.pathname === endpoint && target.searchParams.get("sample") === sample;
+    });
+    await page.locator("#player-report-query button[type=submit]").click();
+    const response = await request;
+    if (!response.ok()) throw new Error(`${endpoint} rejected the applied query: ${await response.text()}`);
+    const result = await response.json();
+    if (result.scope.sample !== sample) throw new Error(`${endpoint} did not return the applied query.`);
+    return result;
   }
   async function openReportFilters() {
     const filters = page.locator("details.analysis-report-filters, details.player-report-filters").first();
@@ -1004,15 +1031,14 @@ try {
   if ((await pitcherLink.innerText()).includes("ID " + pitcher)) throw new Error("Search result showed a raw player ID.");
   await pitcherLink.click();
   await page.waitForURL((url) => url.pathname === "/analysis/player-statistics" && url.searchParams.get("player") === pitcherEntry.identity && url.searchParams.get("season") === String(pitcherEntry.seasons[0].season));
-  await page.getByLabel("\ubd84\uc11d \uc2dc\uc98c", { exact: true }).selectOption(playerScope.season);
-  await openReportFilters();
   const competitionPicker = page.getByLabel("\uacbd\uae30 \uc885\ub958", { exact: true });
   if (await competitionPicker.inputValue() !== "regular") throw new Error("Default competition was not regular.");
   await competitionPicker.selectOption(playerScope.competition);
   await page.waitForURL((url) => url.searchParams.get("competition") === playerScope.competition);
-  await page.getByLabel("\ubd84\uc11d \uc2dc\uc791\uc77c", { exact: true }).fill(playerScope.dateFrom);
-  await page.waitForURL((url) => url.searchParams.get("dateFrom") === playerScope.dateFrom);
-  await page.getByLabel("\ubd84\uc11d \uc885\ub8cc\uc77c", { exact: true }).fill(playerScope.dateTo);
+  await page.getByRole("rowheader", { name: "\ud1b5\uc0b0", exact: true }).waitFor();
+  const basicAddress = new URL(page.url());
+  for (const [key, value] of Object.entries(playerScope)) basicAddress.searchParams.set(key, value);
+  await page.goto(basicAddress.href);
   await inspectPlayerStatistics("pitcher");
   const leagueComparison = page.locator(".player-basic-statistics-page details").filter({ hasText: "\ub9ac\uadf8 \ud3c9\uade0\uacfc \ube44\uad50" });
   const leagueSummary = await leagueComparison.locator(":scope > summary").innerText();
@@ -1064,6 +1090,11 @@ try {
   } finally {
     await splitLink.close();
   }
+  const splitAddress = page.url();
+  const queriedSplits = await applyReportQuery("season IN (2024, 2025) AND date = 2024-06-01", "/api/v2/analysis/statistics/player-splits");
+  if (!queriedSplits.rows.some(row => row.plateAppearances > 0)) throw new Error("The situational query lost the selected game's PA.");
+  await page.goto(splitAddress);
+  await splitTable.waitFor();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error("Situational reports overflow the viewport.");
@@ -1418,6 +1449,27 @@ try {
       await page.locator(".batter-course-breakdown > summary").click();
       await page.locator(".batter-course-breakdown table:visible").waitFor();
       await page.locator(".batter-course-breakdown > summary").click();
+      await page.locator("select.player-analysis-season").selectOption("career");
+      await page.waitForURL((target) => target.searchParams.get("sample") === "career");
+      await page.locator(".batter-course-figure .outcome-zone-grid").waitFor();
+      await page.getByRole("button", { name: "\uc0c1\uc138 \ucffc\ub9ac", exact: true }).click();
+      const sample = "season = 2023 OR (season = 2024 AND date >= 2024-07-07)";
+      await page.locator("#player-report-condition").fill(sample);
+      const pooled = page.waitForResponse((response) => {
+        const target = new URL(response.url());
+        return target.pathname.startsWith("/api/v2/analysis/batter-profile/") && target.searchParams.get("sample") === sample;
+      });
+      await page.locator("#player-report-query button[type=submit]").click();
+      const result = await pooled;
+      if (!result.ok() || (await result.json()).scope.sample !== sample) throw new Error("The detailed course query must reach the server and select its sample.");
+      await page.locator(".player-report-applied-query").waitFor();
+      await page.locator(".batter-course-figure .outcome-zone-grid").waitFor();
+      await page.getByRole("tab", { name: "\ud45c\ubcf8 \uae30\uc900", exact: true }).click();
+      await page.locator(".player-report-period-summary").filter({ hasText: sample }).waitFor();
+      if (await page.getByRole("button", { name: "\uc0c1\uc138 \ucffc\ub9ac", exact: true }).count()) throw new Error("Sample notes should show a read-only scope.");
+      await page.getByRole("tab", { name: "\uae30\uac04 \ube44\uad50", exact: true }).click();
+      await page.getByLabel("\uae30\uac04 A \uc2dc\uc98c", { exact: true }).waitFor();
+      if (await page.locator(".player-report-period").count()) throw new Error("A/B comparison should use only its own periods.");
     }
     if (url.includes("/analysis/statistics")) {
       const batting = !url.includes("kind=pitching");
@@ -1543,6 +1595,8 @@ try {
       await page.locator(".matchup-observed-summary").waitFor();
       await page.getByRole("button", {name: "\uAD6C\uC9C8 \uC720\uC0AC\uB3C4\u00B7\uAE30\uB300 \uBC18\uC751 \uBCF4\uAE30",exact:true}).click();
       await page.getByText("\uC774 \uBD84\uC11D\uC740 \uD655\uC778\uB41C \uC815\uADDC\uC2DC\uC98C\uC5D0\uC11C \uC81C\uACF5\uD569\uB2C8\uB2E4.",{exact:true}).waitFor();
+      const queriedMatchup = await applyReportQuery("season IN (2024, 2025) AND date = 2024-06-01", "/api/v2/analysis/matchups/direct");
+      if (queriedMatchup.direct.pitches === 0) throw new Error("The matchup query lost the selected game's actual pitches.");
     }
     for (const width of [1440,390]) {
       await page.setViewportSize({width,height:844});

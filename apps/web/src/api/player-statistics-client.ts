@@ -1,6 +1,7 @@
 import {
   canonicalStringify,
   resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   BattingStatisticsResponseSchema,
   PitchingStatisticsResponseSchema,
   PlayerSeasonStatisticsResponseSchema,
@@ -30,7 +31,7 @@ export async function getPlayerLeague(query: PlayerGameRecordsQuery, signal: Abo
   );
   if (
     canonicalStringify(result.query) !== canonicalStringify(query) ||
-    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisScope(scope)) ||
+    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisSampleScope(scope)) ||
     result.role !== role
   )
     throw new Error("리그 비교의 조회 범위가 요청과 다릅니다.");
@@ -50,7 +51,7 @@ export async function getPlayerGameRecords(query: PlayerGameRecordsQuery, signal
   void source;
   if (
     canonicalStringify(result.query) !== canonicalStringify(query) ||
-    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisScope(scope)) ||
+    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisSampleScope(scope)) ||
     result.role !== role ||
     new Set(result.rows.map(({ gameId }) => gameId)).size !== result.rows.length ||
     result.rows.some(
@@ -79,7 +80,7 @@ export async function getPlayerSplits(query: PlayerSplitQuery, signal: AbortSign
   void source;
   if (
     canonicalStringify(result.query) !== canonicalStringify(query) ||
-    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisScope(scope)) ||
+    canonicalStringify(result.scope) !== canonicalStringify(resolveAnalysisSampleScope(scope)) ||
     canonicalStringify(result.rows.map(({ bucket }) => bucket)) !==
       canonicalStringify(playerSplitBuckets[split]) ||
     (countFor === undefined

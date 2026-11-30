@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import { Type } from "@sinclair/typebox";
 import {
   ApiErrorSchema,
   MatchupQuerySchema,
@@ -69,7 +70,7 @@ export const matchupRoutes: FastifyPluginAsyncTypebox<
     "/api/v2/analysis/matchups/model",
     {
       schema: {
-        querystring: MatchupQuerySchema,
+        querystring: Type.Omit(MatchupQuerySchema, ["sample"], { additionalProperties: false }),
         response: { 200: MatchupModelResponseSchema, 400: ApiErrorSchema, 500: ApiErrorSchema },
       },
     },

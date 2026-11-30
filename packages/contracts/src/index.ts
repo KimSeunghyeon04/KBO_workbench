@@ -575,6 +575,13 @@ export {
   type AnalysisScopeOptions,
 } from "./analysis-scope.js";
 export {
+  AnalysisSampleSchema,
+  AnalysisSampleScopeQuerySchema,
+  parseAnalysisSample,
+  resolveAnalysisSampleScope,
+  type AnalysisSampleCondition,
+} from "./analysis-sample.js";
+export {
   LeaguePitchUsageQuerySchema,
   LeaguePitchUsageSchema,
   type LeaguePitchUsage,
@@ -596,6 +603,8 @@ export {
   BattingStatisticsResponseSchema,
   PitchingStatisticsResponseSchema,
   PlayerSeasonBattingTotalsSchema,
+  PlayerCareerBattingTotalsSchema,
+  PlayerCareerPitchingTotalsSchema,
   PlayerSeasonPitchingTotalsSchema,
   PlayerSeasonStatisticsQuerySchema,
   PlayerSeasonStatisticsResponseSchema,

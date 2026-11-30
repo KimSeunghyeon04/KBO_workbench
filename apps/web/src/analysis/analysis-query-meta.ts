@@ -12,14 +12,16 @@ declare module "@tanstack/react-query" {
 }
 
 export function analysisQueryMeta(
-  scope: number | { season: number; compareSeason?: number },
+  scope: number | { season: number; compareSeason?: number; sample?: string },
   dependency?: "models",
 ): AnalysisQueryMeta {
-  const seasons =
+  const seasons: number[] | "all" =
     typeof scope === "number"
       ? [scope]
-      : scope.compareSeason === undefined
-        ? [scope.season]
-        : [scope.season, scope.compareSeason];
+      : scope.sample !== undefined
+        ? "all"
+        : scope.compareSeason === undefined
+          ? [scope.season]
+          : [scope.season, scope.compareSeason];
   return { analysis: { seasons, usesModels: dependency === "models" } };
 }

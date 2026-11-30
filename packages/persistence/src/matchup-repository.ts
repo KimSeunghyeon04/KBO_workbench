@@ -10,19 +10,20 @@ import {
   DirectMatchupResponseSchema,
   MatchupResponseSchema,
   MatchupConditionCountsSchema,
-  resolveAnalysisScope,
+  resolveAnalysisSampleScope,
   canonicalStringify,
   type AnalysisScope,
   type MatchupQuery,
   type MatchupOpponentsQuery,
+  type MatchupResponse,
 } from "@kbo/contracts";
 import { analyzeMatchup, summarizeDirectMatchup } from "@kbo/game-core";
+import { analysisGameSelection, analysisSourceHash } from "./analysis-scope.js";
 import {
-  analysisScopeParameters,
-  analysisSourceHash,
-  scopedAnalysisGamesSql,
-} from "./analysis-scope.js";
-import { readPitchOutcomeCohort, type PitchOutcomeCohort } from "./pitch-outcomes.js";
+  readAnalysisPlayerIds,
+  readPitchOutcomeCohort,
+  type PitchOutcomeCohort,
+} from "./pitch-outcomes.js";
 import { readPitchOutcomeSources } from "./pitch-outcome-sources.js";
 import {
   effectiveBattingSideSql,
@@ -45,18 +46,31 @@ interface SeasonRosterCache {
   load(key: string, read: () => Promise<Roster>): Promise<Roster>;
 }
 
-async function readSeasonRoster(client: PoolClient, season: number): Promise<Roster> {
+async function readSeasonRoster(client: PoolClient, scope: AnalysisScope): Promise<Roster> {
+  const selection = analysisGameSelection(scope);
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT s.player_id AS id,coalesce(min(s.player_name COLLATE "C"),s.player_id) AS name,
       array_agg(DISTINCT t.team_name COLLATE "C" ORDER BY t.team_name COLLATE "C") AS teams
     FROM analytics.current_analysis_games r
     JOIN workbench.game_roster_snapshots s USING (game_id,revision)
     JOIN workbench.game_team_snapshots t ON (t.game_id,t.revision,t.side)=(s.game_id,s.revision,s.side)
-    WHERE r.season=$1 AND r.competition<>'allstar'
+    WHERE ${scope.sample === undefined ? "r.season=$1 AND r.competition<>'allstar'" : selection.where}
     GROUP BY s.player_id`,
-    [season],
+    scope.sample === undefined ? [scope.season] : selection.parameters,
   );
   return Value.Decode(rosterSchema, rows);
+}
+
+async function matchupSourceIds(
+  client: PoolClient,
+  scope: AnalysisScope,
+  batterId: string,
+  pitcherId: string,
+): Promise<MatchupResponse["sourceIds"]> {
+  if (scope.sample === undefined) return undefined;
+  const batter = await readAnalysisPlayerIds(client, batterId);
+  const pitcher = await readAnalysisPlayerIds(client, pitcherId);
+  return { batter: batter ?? [batterId], pitcher: pitcher ?? [pitcherId] };
 }
 
 async function seasonRosterKey(client: PoolClient, season: number): Promise<string> {
@@ -83,35 +97,38 @@ export class MatchupRepository {
   public async opponents(input: MatchupOpponentsQuery) {
     const query = Value.Decode(MatchupOpponentsQuerySchema, input);
     const { role, playerId, ...scopeQuery } = query;
-    const scope = resolveAnalysisScope(scopeQuery, "regular");
+    const scope = resolveAnalysisSampleScope(scopeQuery);
+    const selection = analysisGameSelection(scope);
     const actor = role === "pitcher" ? "pitcher_id" : "batter_id";
     const opponent = role === "pitcher" ? "batter_id" : "pitcher_id";
     const { observations, roster } = await withAnalysisSnapshot(this.pool, async (client) => {
+      const actorIds =
+        scope.sample === undefined ? undefined : await readAnalysisPlayerIds(client, playerId);
       const { rows } = await client.query<Record<string, unknown>>(
         `WITH selected_games AS MATERIALIZED (
-          ${scopedAnalysisGamesSql()}
+          ${selection.games()}
         ), observations AS (
           SELECT p.${opponent} AS id, count(*) AS pitches, 0 AS pa
           FROM selected_games r JOIN baseball.pitch_facts p USING (game_id, revision)
-          WHERE p.actual AND p.${actor}=$5 AND p.${opponent} IS NOT NULL
+          WHERE p.actual AND p.${actor}=ANY($5::text[]) AND p.${opponent} IS NOT NULL
           GROUP BY p.${opponent}
           UNION ALL
           SELECT f.${opponent} AS id, 0 AS pitches, count(*) AS pa
           FROM selected_games r JOIN baseball.plate_appearance_facts f USING (game_id, revision)
           WHERE f.completed AND f.counts_as_plate_appearance
-            AND f.${actor}=$5 AND f.${opponent} IS NOT NULL
+            AND f.${actor}=ANY($5::text[]) AND f.${opponent} IS NOT NULL
           GROUP BY f.${opponent}
         )
         SELECT id,sum(pitches)::integer AS pitches,sum(pa)::integer AS "plateAppearances"
         FROM observations GROUP BY id`,
-        [...analysisScopeParameters(scope), playerId],
+        [...selection.parameters, actorIds ?? [playerId]],
       );
       const observations = Value.Decode(countsSchema, rows);
       const roster =
-        this.seasonRosters === undefined
-          ? await readSeasonRoster(client, scope.season)
+        this.seasonRosters === undefined || scope.sample !== undefined
+          ? await readSeasonRoster(client, scope)
           : await this.seasonRosters.load(await seasonRosterKey(client, scope.season), () =>
-              readSeasonRoster(client, scope.season),
+              readSeasonRoster(client, scope),
             );
       return { observations, roster };
     });
@@ -141,19 +158,33 @@ export class MatchupRepository {
   public async direct(input: MatchupQuery) {
     const query = Value.Decode(MatchupQuerySchema, input);
     const { pitcherId, batterId, ...scopeQuery } = query;
-    const scope = resolveAnalysisScope(scopeQuery, "regular");
-    const { rows, appearances } = await withAnalysisSnapshot(this.pool, async (client, release) => {
+    const scope = resolveAnalysisSampleScope(scopeQuery);
+    const {
+      cohort: { rows, appearances },
+      sourceIds,
+    } = await withAnalysisSnapshot(this.pool, async (client, release) => {
+      const sourceIds = await matchupSourceIds(client, scope, batterId, pitcherId);
       const read = async () => {
-        const cohort = await readPitchOutcomeCohort(client, scope, batterId, "batter", pitcherId);
+        const cohort = await readPitchOutcomeCohort(
+          client,
+          scope,
+          batterId,
+          "batter",
+          pitcherId,
+          undefined,
+          sourceIds?.batter,
+          sourceIds?.pitcher,
+        );
         await release();
         return cohort;
       };
       const cache = this.directCohorts;
-      if (cache === undefined) return read();
+      if (cache === undefined || sourceIds !== undefined)
+        return { cohort: await read(), sourceIds };
       const { key } = await readDirectSource(client, scope, batterId, pitcherId);
       const cached = cache.get(key);
       if (cached !== undefined) await release();
-      return cached ?? cache.load(key, read);
+      return { cohort: await (cached ?? cache.load(key, read)), sourceIds };
     });
     return Value.Decode(
       DirectMatchupResponseSchema,
@@ -162,17 +193,20 @@ export class MatchupRepository {
         scope,
         rows,
         appearances.map(({ row }) => row),
+        sourceIds,
       ),
     );
   }
   public async analyze(input: MatchupQuery) {
     const query = Value.Decode(MatchupQuerySchema, input),
       { pitcherId, batterId, ...scopeQuery } = query,
-      scope = resolveAnalysisScope(scopeQuery, "regular");
+      scope = resolveAnalysisSampleScope(scopeQuery);
+    const selection = analysisGameSelection(scope);
     return withAnalysisSnapshot(this.pool, async (client, release) => {
+      const sourceIds = await matchupSourceIds(client, scope, batterId, pitcherId);
       const prefix = directCohortPrefix(scope, batterId, pitcherId);
       const source =
-        this.directCohorts?.hasPrefix(prefix) === true
+        sourceIds === undefined && this.directCohorts?.hasPrefix(prefix) === true
           ? await readDirectSource(client, scope, batterId, pitcherId)
           : { manifest: await analysisSourceHash(client, scope), key: undefined };
       const covered =
@@ -188,12 +222,13 @@ export class MatchupRepository {
         "batter",
         overlap === undefined ? undefined : pitcherId,
         overlap,
+        sourceIds?.batter,
       );
       const plateAppearances = appearances.map(({ row }) => row);
       // Aggregate conditions in SQL instead of transporting the full league's tracking trajectories.
       const groups = await client.query<Record<string, unknown>>(
         `WITH selected_games AS MATERIALIZED (
-    ${scopedAnalysisGamesSql()}
+    ${selection.games()}
    ), eligible AS (
     SELECT eligible.* FROM selected_games r CROSS JOIN LATERAL (
       ${gamePitchRowsSql({
@@ -206,14 +241,18 @@ export class MatchupRepository {
           AND ${effectiveBattingSideSql} IS NOT NULL AND ${pitchEligibilitySql}`,
       })}
     ) eligible
-   ), targets AS (SELECT DISTINCT "pitchType",balls,strikes,stance,"speedBand" FROM eligible WHERE pitcher_id=$5)
+   ), targets AS (SELECT DISTINCT "pitchType",balls,strikes,stance,"speedBand" FROM eligible WHERE pitcher_id=ANY($5::text[]))
    SELECT 'pitcher' AS kind,"pitchType",balls,strikes,stance,"speedBand",count(*)::integer AS pitches,count(*) FILTER(WHERE swing)::integer AS swings,count(*) FILTER(WHERE whiff)::integer AS whiffs,count(*) FILTER(WHERE called_strike)::integer AS "calledStrikes"
-   FROM eligible WHERE pitcher_id=$5 GROUP BY "pitchType",balls,strikes,stance,"speedBand"
+   FROM eligible WHERE pitcher_id=ANY($5::text[]) GROUP BY "pitchType",balls,strikes,stance,"speedBand"
    UNION ALL
    SELECT 'league' AS kind,e."pitchType",e.balls,e.strikes,e.stance,e."speedBand",count(*)::integer AS pitches,count(*) FILTER(WHERE e.swing)::integer AS swings,count(*) FILTER(WHERE e.whiff)::integer AS whiffs,count(*) FILTER(WHERE e.called_strike)::integer AS "calledStrikes"
-   FROM eligible e JOIN targets t USING("pitchType",balls,strikes,stance,"speedBand") WHERE e.batter_id<>$6 GROUP BY e."pitchType",e.balls,e.strikes,e.stance,e."speedBand"
+   FROM eligible e JOIN targets t USING("pitchType",balls,strikes,stance,"speedBand") WHERE e.batter_id<>ALL($6::text[]) GROUP BY e."pitchType",e.balls,e.strikes,e.stance,e."speedBand"
    ORDER BY kind,"pitchType",balls,strikes,stance,"speedBand"`,
-        [...analysisScopeParameters(scope), pitcherId, batterId],
+        [
+          ...selection.parameters,
+          sourceIds?.pitcher ?? [pitcherId],
+          sourceIds?.batter ?? [batterId],
+        ],
       );
       await release();
       const decoded = Value.Decode(
@@ -259,7 +298,7 @@ export class MatchupRepository {
         .digest("hex");
       return Value.Decode(
         MatchupResponseSchema,
-        analyzeMatchup(query, scope, sourceHash, rows, plateAppearances, target, league),
+        analyzeMatchup(query, scope, sourceHash, rows, plateAppearances, target, league, sourceIds),
       );
     });
   }

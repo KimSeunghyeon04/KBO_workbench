@@ -18,25 +18,30 @@ import { PlayerSearch, reportPlayerOption } from "../analysis/player-analysis-se
 import { MatchupModelPanel } from "../analysis/matchup-model-panel";
 import { MatchupObservedSummary } from "../analysis/matchup-observed-summary";
 import { PlayerRecordTable } from "../analysis/player-record-table";
+import { PlayerReportPeriod } from "../analysis/player-report-period";
 import { formatStatNumber } from "../analysis/statistics-format";
 import "../styles/pitch-analysis.css";
 const percent = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(1)}%`);
 export function MatchupPage() {
-  const { params, season, scope, change } = useAnalysisScope();
+  const { params, season, scope, sample: scopeSample, change } = useAnalysisScope();
+  const options = {
+    ...scope.options,
+    ...(scopeSample === undefined ? {} : { sample: scopeSample }),
+  };
   const [sample, setSample] = useState<"direct" | "similar">("direct");
   const [compare, setCompare] = useState(false);
   const [page, setPage] = useState(0);
   const catalog = useQuery({
-      ...pitcherCatalogQueryOptions(season, scope.options),
+      ...pitcherCatalogQueryOptions(season, options),
       enabled: scope.error === null,
     }),
     batters = useQuery({
-      ...batterCatalogQueryOptions(season, scope.options),
+      ...batterCatalogQueryOptions(season, options),
       enabled: scope.error === null,
     });
   const pitcherId = params.get("pitcher") ?? catalog.data?.pitchers[0]?.pitcherId ?? "",
     batterId = params.get("batter") ?? batters.data?.batters[0]?.batterId ?? "",
-    query = { season, ...scope.options, pitcherId, batterId };
+    query = { season, ...options, pitcherId, batterId };
   const actorRole = selectedPlayerRole(params);
   const opponentIsPitcher = actorRole === "batter";
   const opponentRole = opponentIsPitcher ? "pitcher" : "batter";
@@ -44,7 +49,7 @@ export function MatchupPage() {
   const opponentId = opponentIsPitcher ? pitcherId : batterId;
   const opponentCatalog = opponentIsPitcher ? catalog : batters;
   const actorId = opponentIsPitcher ? batterId : pitcherId;
-  const opponentQuery = { season, ...scope.options, role: actorRole, playerId: actorId };
+  const opponentQuery = { season, ...options, role: actorRole, playerId: actorId };
   const opponentList = useQuery({
     queryKey: ["matchup-opponents", opponentQuery],
     meta: analysisQueryMeta(opponentQuery),
@@ -78,6 +83,7 @@ export function MatchupPage() {
       scope.options.competition,
       scope.options.dateFrom,
       scope.options.dateTo,
+      scopeSample,
       pitcherId,
       batterId,
     ],
@@ -137,6 +143,7 @@ export function MatchupPage() {
           </div>
         )}
       </section>
+      <PlayerReportPeriod mode="aggregate" players={{ pitcher: pitcherId, batter: batterId }} />
       {opponentCatalog.isSuccess &&
         opponentList.isSuccess &&
         opponentId !== "" &&
@@ -156,7 +163,7 @@ export function MatchupPage() {
         !catalog.error &&
         !batters.error &&
         (catalog.data?.pitchers.length === 0 || batters.data?.batters.length === 0) && (
-          <AnalysisEmptyState season={season} options={scope.options} />
+          <AnalysisEmptyState season={season} options={scope.options} sample={scopeSample} />
         )}
       {matchup && batting && (
         <section className="player-season-records">
@@ -355,7 +362,13 @@ export function MatchupPage() {
       )}
       {matchup && (
         <>
-          <MatchupModelPanel query={query} />
+          {scopeSample === undefined ? (
+            <MatchupModelPanel query={query} />
+          ) : (
+            <p className="analysis-caption">
+              시즌 기반 기대값은 단일 시즌을 선택하면 볼 수 있습니다.
+            </p>
+          )}
           <section className="panel">
             <h2>투구 근거</h2>
             <label>

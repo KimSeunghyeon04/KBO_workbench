@@ -13,7 +13,7 @@ import {
   type PitchOutcomeRow,
   type TerminalPaRow,
 } from "@kbo/contracts";
-import { analysisScopeParameters, scopedAnalysisGamesSql } from "./analysis-scope.js";
+import { analysisGameSelection } from "./analysis-scope.js";
 
 import {
   effectiveBattingSideSql,
@@ -32,6 +32,7 @@ export interface PitchOutcomeSnapshot {
   readonly sourceHash: string;
   readonly rows: readonly WithPitcherHand<PitchOutcomeRow>[];
   readonly plateAppearances: readonly WithPitcherHand<TerminalPaRow>[];
+  readonly actorIds?: readonly string[];
 }
 
 export interface PitchOutcomeCache {
@@ -74,6 +75,7 @@ export async function readPitchOutcomePair(
   if (
     firstScope.season === secondScope.season &&
     firstScope.competition === secondScope.competition &&
+    firstScope.sample === secondScope.sample &&
     firstScope.dateFrom === secondScope.dateFrom &&
     firstScope.dateTo === secondScope.dateTo
   ) {
@@ -98,10 +100,11 @@ export async function readPitchOutcomePair(
       ] as const;
     const { rows, plateAppearances } = await readScopedPitchOutcomes(client, sharedScope, read);
     await release();
-    const forScope = ({ scope, manifest, key }: typeof firstIdentity) => ({
+    const forScope = ({ scope, manifest, key, actorIds }: typeof firstIdentity) => ({
       scope,
       manifest,
       key,
+      actorIds,
       rows: rows.filter((row) => inAnalysisPeriod(row.gameDate, scope)),
       plateAppearances: plateAppearances.filter((row) => inAnalysisPeriod(row.gameDate, scope)),
     });
@@ -119,6 +122,8 @@ function overlappingReadScope(
 ): AnalysisScope | undefined {
   const { season, competition } = first;
   if (
+    first.sample !== undefined ||
+    second.sample !== undefined ||
     season !== second.season ||
     competition !== second.competition ||
     (first.dateTo !== null && second.dateFrom !== null && first.dateTo < second.dateFrom) ||
@@ -157,12 +162,15 @@ async function readPitchOutcomeIdentity(
   scope: AnalysisScope,
   { actorId, role, cache, resolveHand }: PitchOutcomeRead,
 ) {
+  const actorIds =
+    scope.sample === undefined ? undefined : await readAnalysisPlayerIds(snapshot.client, actorId);
   if (cache === undefined)
     return {
       scope,
       manifest: await snapshot.sourceHash(scope),
       key: undefined,
       cached: undefined,
+      actorIds,
     };
   const { manifest, supplements } = await readPitchOutcomeSources(snapshot.client, scope);
   const key = canonicalStringify([
@@ -170,9 +178,22 @@ async function readPitchOutcomeIdentity(
     actorId,
     manifest,
     supplements,
+    ...(actorIds === undefined ? [] : [actorIds]),
     ...(resolveHand === undefined ? [] : ["pitcher-hands"]),
   ]);
-  return { scope, manifest, key, cached: cache.get(key) };
+  return { scope, manifest, key, cached: cache.get(key), actorIds };
+}
+
+export async function readAnalysisPlayerIds(client: PoolClient, id: string) {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT related.external_player_id AS id FROM catalog.player_identities selected
+     JOIN catalog.player_identities related USING (player_id)
+     WHERE selected.provider='naver' AND selected.external_player_id=$1 AND related.provider='naver'
+     ORDER BY related.external_player_id COLLATE "C"`,
+    [id],
+  );
+  const parsed = Value.Decode(Type.Array(Type.Object({ id: Type.String() })), rows);
+  return parsed.length > 1 ? parsed.map((row) => row.id) : undefined;
 }
 
 async function readKnownPitchOutcomeInput(
@@ -181,15 +202,19 @@ async function readKnownPitchOutcomeInput(
   read: PitchOutcomeRead,
 ) {
   if (cached !== undefined) return { cached };
-  return { ...identity, ...(await readScopedPitchOutcomes(client, identity.scope, read)) };
+  return {
+    ...identity,
+    ...(await readScopedPitchOutcomes(client, identity.scope, read, identity.actorIds)),
+  };
 }
 
 async function readScopedPitchOutcomes(
   client: PoolClient,
   scope: AnalysisScope,
   { actorId, role, resolveHand }: PitchOutcomeRead,
+  actorIds?: readonly string[],
 ) {
-  const outcomes = await readPitchOutcomeRows(client, scope, actorId, role);
+  const outcomes = await readPitchOutcomeRows(client, scope, actorId, role, undefined, actorIds);
   return resolveHand === undefined ? outcomes : withPitcherHands(client, outcomes, resolveHand);
 }
 
@@ -222,12 +247,13 @@ async function finishPitchOutcomeInput(
 ): Promise<PitchOutcomeSnapshot> {
   // Wait for cache work and hash the full response inputs after returning the connection.
   if (input.cached !== undefined) return input.cached;
-  const { scope, manifest, rows, plateAppearances, key } = input;
+  const { scope, manifest, rows, plateAppearances, key, actorIds } = input;
   const snapshot = async () => ({
     scope,
-    sourceHash: pitchOutcomeSourceHash(manifest, role, actorId, rows, plateAppearances),
+    sourceHash: pitchOutcomeSourceHash(manifest, role, actorIds ?? actorId, rows, plateAppearances),
     rows,
     plateAppearances,
+    ...(actorIds === undefined ? {} : { actorIds }),
   });
   return key === undefined || cache === undefined ? snapshot() : cache.load(key, snapshot);
 }
@@ -235,7 +261,7 @@ async function finishPitchOutcomeInput(
 function pitchOutcomeSourceHash(
   manifest: string,
   role: "pitcher" | "batter",
-  actorId: string,
+  actorId: string | readonly string[],
   rows: readonly PitchOutcomeRow[],
   plateAppearances: readonly TerminalPaRow[],
 ) {
@@ -251,6 +277,7 @@ export async function readPitchOutcomeRows(
   actorId: string,
   role: "pitcher" | "batter",
   opponentId?: string,
+  actorIds?: readonly string[],
 ) {
   const { rows, appearances } = await readPitchOutcomeCohort(
     client,
@@ -258,6 +285,8 @@ export async function readPitchOutcomeRows(
     actorId,
     role,
     opponentId,
+    undefined,
+    actorIds,
   );
   return { rows, plateAppearances: appearances.map(({ row }) => row) };
 }
@@ -281,20 +310,27 @@ export async function readPitchOutcomeCohort(
   role: "pitcher" | "batter",
   opponentId?: string,
   covered?: PitchOutcomeCohort,
+  actorIds?: readonly string[],
+  opponentIds?: readonly string[],
 ): Promise<PitchOutcomeCohort> {
+  const selection = analysisGameSelection(scope);
   const actorColumn = role === "pitcher" ? "pitcher_id" : "batter_id",
     opponentColumn = role === "pitcher" ? "batter_id" : "pitcher_id",
-    parameters = [...analysisScopeParameters(scope), actorId, opponentId ?? null];
+    parameters = [...selection.parameters, actorIds ?? actorId, opponentIds ?? opponentId ?? null];
+  const actor = actorIds === undefined ? "=$5" : "=ANY($5::text[])";
+  const opponentMatch = (alias: "p" | "pa") =>
+    opponentIds === undefined
+      ? `($6::text IS NULL OR ${alias}.${opponentColumn}=$6)`
+      : `${alias}.${opponentColumn}=ANY($6::text[])`;
   const opponentPitch =
-    covered === undefined
-      ? `($6::text IS NULL OR p.${opponentColumn}=$6)`
-      : `p.${opponentColumn} IS DISTINCT FROM $6::text`;
+    covered === undefined ? opponentMatch("p") : `p.${opponentColumn} IS DISTINCT FROM $6::text`;
   const pitches = await client.query<Record<string, unknown>>(
     scopedTrackedPitchRowsSql({
+      selectGames: selection.games,
       select: `${effectiveBattingSideSql} AS stance,p.pitcher_id AS "pitcherId",
         p.pitch_sequence AS "pitchSequence",p.plate_appearance_event_id AS "paId",
         p.pitch_call AS "pitchCall",p.called_strike AS "calledStrike",p.csw,p.in_play AS "inPlay"`,
-      pitchPredicate: `p.${actorColumn}=$5 AND ${opponentPitch}`,
+      pitchPredicate: `p.${actorColumn}${actor} AND ${opponentPitch}`,
       joins: gameBattingProfileJoinSql("p"),
     }),
     parameters,
@@ -306,15 +342,15 @@ export async function readPitchOutcomeCohort(
   }));
   const paResult = await client.query<Record<string, unknown>>(
     `WITH selected_games AS (
-      ${scopedAnalysisGamesSql("r.game_id,r.revision,r.game_date")}
+      ${selection.games("r.game_id,r.revision,r.game_date")}
     ), candidates AS (
       SELECT pa.game_id,pa.revision,pa.start_event_id AS pa_id FROM baseball.plate_appearance_facts pa
-        JOIN selected_games r USING(game_id,revision) WHERE pa.${actorColumn}=$5
-          AND ($6::text IS NULL OR pa.${opponentColumn}=$6)
+        JOIN selected_games r USING(game_id,revision) WHERE pa.${actorColumn}${actor}
+          AND ${opponentMatch("pa")}
       UNION
       SELECT p.game_id,p.revision,p.plate_appearance_event_id AS pa_id FROM baseball.pitch_facts p
-        JOIN selected_games r USING(game_id,revision) WHERE p.${actorColumn}=$5 AND p.plate_appearance_event_id IS NOT NULL
-          AND ($6::text IS NULL OR p.${opponentColumn}=$6)
+        JOIN selected_games r USING(game_id,revision) WHERE p.${actorColumn}${actor} AND p.plate_appearance_event_id IS NOT NULL
+          AND ${opponentMatch("p")}
     ), selected_pas AS (
       SELECT c.* FROM candidates c
       ${
@@ -342,7 +378,7 @@ export async function readPitchOutcomeCohort(
     ORDER BY pa.game_id COLLATE "C",pa.plate_appearance_index`,
     coveredAppearances === undefined
       ? parameters
-      : [...analysisScopeParameters(scope), actorId, null, JSON.stringify(coveredAppearances)],
+      : [...selection.parameters, actorIds ?? actorId, null, JSON.stringify(coveredAppearances)],
   );
   const rows = Value.Decode(Type.Array(PitchOutcomeRowSchema), pitches.rows);
   const appearances = Value.Decode(indexedPaSchema, paResult.rows).map(({ paIndex, ...row }) => ({

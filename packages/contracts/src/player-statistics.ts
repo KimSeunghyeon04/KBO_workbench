@@ -1,5 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { AnalysisScopeQuerySchema, AnalysisScopeSchema } from "./analysis-scope.js";
+import { AnalysisSampleScopeQuerySchema } from "./analysis-sample.js";
 const strict = { additionalProperties: false } as const;
 const count = Type.Integer({ minimum: 0 });
 const nullable = Type.Union([Type.Number(), Type.Null()]);
@@ -142,6 +143,8 @@ const playerSeasonPitchingRow = Type.Object(
   },
   strict,
 );
+export const PlayerCareerBattingTotalsSchema = Type.Object(battingTotals, strict);
+export const PlayerCareerPitchingTotalsSchema = Type.Object(pitchingTotals, strict);
 export const PlayerSeasonStatisticsQuerySchema = Type.Object(
   {
     ...AnalysisScopeQuerySchema.properties,
@@ -154,13 +157,15 @@ export const PlayerSeasonStatisticsQuerySchema = Type.Object(
 export const PlayerSeasonStatisticsResponseSchema = Type.Object(
   {
     query: PlayerSeasonStatisticsQuerySchema,
+    careerBatting: Type.Optional(Type.Object({ ...battingTotals, ...battingRates }, strict)),
+    careerPitching: Type.Optional(Type.Object({ ...pitchingTotals, ...pitchingRates }, strict)),
     batting: Type.Array(playerSeasonBattingRow),
     pitching: Type.Array(playerSeasonPitchingRow),
   },
   strict,
 );
 const playerRecordQuery = {
-  ...AnalysisScopeQuerySchema.properties,
+  ...AnalysisSampleScopeQuerySchema.properties,
   player: PlayerSeasonStatisticsQuerySchema.properties.player,
   role: Type.Union([Type.Literal("batter"), Type.Literal("pitcher")]),
   source: Type.Optional(Type.Literal("naver")),

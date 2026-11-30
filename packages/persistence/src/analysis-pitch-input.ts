@@ -21,14 +21,18 @@ export function gamePitchRowsSql(
     OFFSET 0`;
 }
 
-export function analysisPitchCatalogSql(role: "pitcher" | "batter"): string {
+export function analysisPitchCatalogSql(
+  role: "pitcher" | "batter",
+  selectGames = scopedAnalysisGamesSql,
+  acrossSeasons = false,
+): string {
   const isBatter = role === "batter";
   const [topSide, bottomSide] = role === "pitcher" ? ["home", "away"] : ["away", "home"];
   const name = isBatter
     ? "COALESCE(min(roster.player_name),b.player_id)"
     : "min(roster.player_name)";
   const actor = `p.${role}_id`;
-  return `WITH selected_games AS MATERIALIZED (${scopedAnalysisGamesSql()})
+  return `WITH selected_games AS MATERIALIZED (${selectGames("r.game_id,r.revision,r.season")})
     ${
       isBatter
         ? `, switch_hitters AS (
@@ -39,7 +43,7 @@ export function analysisPitchCatalogSql(role: "pitcher" | "batter"): string {
         WHERE bp.game_id=game.game_id AND bp.revision=game.revision AND bp.batting_side='S'
         OFFSET 0
       ) profile
-      WHERE game.season=$1
+      WHERE ${acrossSeasons ? "game.season IN (SELECT DISTINCT season FROM selected_games)" : "game.season=$1"}
     )`
         : ""
     }
@@ -121,10 +125,11 @@ export function scopedTrackedPitchRowsSql(options: {
   joins?: string;
   gameColumns?: string;
   gamePredicate?: string;
+  selectGames?: typeof scopedAnalysisGamesSql;
   orderByPitchId?: true;
 }): string {
   return `WITH selected_games AS MATERIALIZED (
-    ${scopedAnalysisGamesSql(options.gameColumns, options.gamePredicate)}
+    ${(options.selectGames ?? scopedAnalysisGamesSql)(options.gameColumns, options.gamePredicate)}
   ) SELECT p.game_id AS "gameId",p.revision,p.pitch_id AS "pitchId",
     to_char(p.game_date,'YYYY-MM-DD') AS "gameDate",p.batter_id AS "batterId",p.pitch_type AS "pitchType",
     p.before_balls AS balls,p.before_strikes AS strikes,p.swing,p.whiff,

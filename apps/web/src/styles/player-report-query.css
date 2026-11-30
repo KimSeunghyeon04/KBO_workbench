@@ -1,0 +1,39 @@
+.player-report-query[hidden] {
+  display: none;
+}
+
+.player-report-query {
+  display: grid;
+  gap: 8px;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 14px;
+}
+
+.player-report-query textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  resize: vertical;
+}
+
+.player-report-query [role="alert"] {
+  color: var(--ui-danger);
+}
+.player-report-query-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.player-report-applied-query {
+  flex: 0 0 100%;
+  overflow-wrap: anywhere;
+}

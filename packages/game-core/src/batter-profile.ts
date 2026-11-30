@@ -115,9 +115,11 @@ function batterCourse(
   complete: readonly TerminalPaRow[],
   pitchTypes: Course["pitchTypes"],
   location: Pick<BatterProfileResponse, "points" | "total">,
-  batterId: string,
+  batterIds: ReadonlySet<string>,
 ): Course {
-  const terminals = terminalPitchIndex(complete.filter((pa) => pa.terminalBatterId === batterId));
+  const terminals = terminalPitchIndex(
+    complete.filter((pa) => pa.terminalBatterId !== null && batterIds.has(pa.terminalBatterId)),
+  );
   const locations = new Map(location.points.map((point) => [pitchOutcomeKey(point), point.cell]));
   const cells = Array.from({ length: 25 }, (): CourseSample => ({ pitches: [], appearances: [] }));
   const appearances: TerminalPaRow[] = [];
@@ -154,6 +156,7 @@ export function analyzeBatterProfile(
   sourceHash: string,
   rows: readonly (PitchOutcomeRow & { pitcherHand?: PitcherHand | null })[],
   pas: readonly (TerminalPaRow & { pitcherHand?: PitcherHand | null })[],
+  sourceIds: readonly string[] = [batterId],
 ): BatterProfileResponse {
   const { pitcherHand, ...pitchQuery } = query;
   const pitches =
@@ -170,7 +173,8 @@ export function analyzeBatterProfile(
   );
   void pitcherId;
   void arsenal;
-  const own = appearances.filter((p) => p.batterId === batterId),
+  const batterIds = new Set(sourceIds);
+  const own = appearances.filter((p) => batterIds.has(p.batterId)),
     complete = own.filter((p) => p.completed && p.countsAsPa);
   // Official attribution follows the compiler's PA owner. A replacement batter's final pitch does not transfer its type.
   const details = complete.map(({ pitcherHand: observed, ...pa }) => {
@@ -178,7 +182,10 @@ export function analyzeBatterProfile(
     return {
       ...pa,
       terminalType:
-        hasTerminalPitch(pa) && pa.terminalActual === true && pa.terminalBatterId === batterId
+        hasTerminalPitch(pa) &&
+        pa.terminalActual === true &&
+        pa.terminalBatterId !== null &&
+        batterIds.has(pa.terminalBatterId)
           ? (pa.pitchType ?? "구종 미상")
           : "미귀속",
     };
@@ -208,6 +215,12 @@ export function analyzeBatterProfile(
     ...location,
     query,
     batterId,
+    ...(scope.sample === undefined
+      ? {}
+      : {
+          sourceIds: [...batterIds],
+          sampleSeasons: [...new Set(rows.map((row) => row.season))].sort((a, b) => a - b),
+        }),
     coverage: {
       ...location.coverage,
       scopePitches: rows.length,
@@ -223,7 +236,7 @@ export function analyzeBatterProfile(
       complete,
       [...new Set(pitches.map((pitch) => pitch.pitchType))].sort(),
       location,
-      batterId,
+      batterIds,
     ),
     plateAppearances: {
       total: batting("all", complete),

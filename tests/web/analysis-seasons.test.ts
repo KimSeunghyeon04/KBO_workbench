@@ -672,6 +672,6 @@ it("loads the global directory independently of season readiness and refreshes a
   fireEvent.click(screen.getByRole("link", { name: "갱신된 선수 분석 보기" }));
   const modes = await screen.findByRole("navigation", { name: "선수 기록 보기" });
   expect(modes.textContent).toBe("기본 기록경기별상황별구종·코스맞대결");
-  expect(screen.getByRole("combobox", { name: "분석 시즌" })).toHaveProperty("value", "2024");
+  expect(screen.queryByRole("combobox", { name: "분석 시즌" })).toBeNull();
   await screen.findByText(/선택한 범위에 이 선수의 기본 기록이 없습니다/);
 });

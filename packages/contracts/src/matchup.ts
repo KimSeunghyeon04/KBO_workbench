@@ -1,5 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { AnalysisScopeQuerySchema, AnalysisScopeSchema } from "./analysis-scope.js";
+import { AnalysisScopeSchema } from "./analysis-scope.js";
+import { AnalysisSampleScopeQuerySchema } from "./analysis-sample.js";
 import { PitchOutcomeRowSchema, TerminalPaRowSchema } from "./pitch-outcomes.js";
 import { BattingStatisticsRowSchema } from "./player-statistics.js";
 const strict = { additionalProperties: false } as const,
@@ -7,12 +8,12 @@ const strict = { additionalProperties: false } as const,
   count = Type.Integer({ minimum: 0 }),
   ratio = Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]);
 export const MatchupQuerySchema = Type.Object(
-  { ...AnalysisScopeQuerySchema.properties, pitcherId: text, batterId: text },
+  { ...AnalysisSampleScopeQuerySchema.properties, pitcherId: text, batterId: text },
   strict,
 );
 export const MatchupOpponentsQuerySchema = Type.Object(
   {
-    ...AnalysisScopeQuerySchema.properties,
+    ...AnalysisSampleScopeQuerySchema.properties,
     role: Type.Union([Type.Literal("pitcher"), Type.Literal("batter")]),
     playerId: text,
   },
@@ -91,6 +92,9 @@ export const MatchupResponseSchema = Type.Object(
     minControls: Type.Literal(20),
     direct: cohort,
     directPlateAppearances: Type.Array(TerminalPaRowSchema),
+    sourceIds: Type.Optional(
+      Type.Object({ batter: Type.Array(text), pitcher: Type.Array(text) }, strict),
+    ),
     similar: cohort,
     excludedSimilar: count,
     matched: Type.Object(
@@ -125,8 +129,13 @@ export const MatchupResponseSchema = Type.Object(
 );
 export const DirectMatchupResponseSchema = Type.Object(
   {
-    ...Type.Pick(MatchupResponseSchema, ["query", "scope", "direct", "directPlateAppearances"])
-      .properties,
+    ...Type.Pick(MatchupResponseSchema, [
+      "query",
+      "scope",
+      "direct",
+      "directPlateAppearances",
+      "sourceIds",
+    ]).properties,
     batting: Type.Pick(BattingStatisticsRowSchema, [
       "plateAppearances",
       "atBats",

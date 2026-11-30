@@ -12,6 +12,7 @@ import { analysisQueryMeta } from "../analysis/analysis-query-meta";
 import { AnalysisQueryError } from "../analysis/analysis-query-error";
 import { PlayerRecordTable } from "../analysis/player-record-table";
 import { usePlayerRecordScope } from "../analysis/use-player-record-scope";
+import { PlayerReportPeriod } from "../analysis/player-report-period";
 import { formatStatNumber } from "../analysis/statistics-format";
 import { getPlayerSplits } from "../api/player-statistics-client";
 
@@ -109,7 +110,7 @@ export function PlayerSplitsPage() {
     scope.error ?? (query !== null && !valid ? "선수 조회 조건이 올바르지 않습니다." : null);
   const details = useQuery({
     queryKey: ["player-split-records", detailQuery],
-    meta: analysisQueryMeta(season),
+    meta: analysisQueryMeta(detailQuery ?? season),
     enabled: error === null && detailQuery !== null && !loading,
     queryFn: ({ signal }) => {
       if (!Value.Check(PlayerSplitQuerySchema, detailQuery))
@@ -121,7 +122,7 @@ export function PlayerSplitsPage() {
     detailQuery === null || (details.failureCount > 0 && details.data === undefined);
   const records = useQuery({
     queryKey: ["player-split-records", query],
-    meta: analysisQueryMeta(season),
+    meta: analysisQueryMeta(query ?? season),
     enabled: needRecords && error === null && valid && !loading,
     queryFn: ({ signal }) => {
       if (!Value.Check(PlayerSplitQuerySchema, query)) throw new Error("잘못된 상황별 조회 조건");
@@ -155,6 +156,7 @@ export function PlayerSplitsPage() {
       <header className="page-header player-season-heading">
         <h1>상황별 성적</h1>
       </header>
+      <PlayerReportPeriod mode="aggregate" />
       <label className="player-basic-comparison-kind">
         비교 기준
         <select
