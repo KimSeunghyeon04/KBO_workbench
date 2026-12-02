@@ -50,7 +50,9 @@ import {
 } from "@kbo/contracts";
 import {
   battingStatistics,
-  battingValuePerOpportunity,
+  battingValueOpportunities,
+  careerRelativeValue,
+  leagueBattingValueReference,
   pitchingFip,
   pitchingStatistics,
   regularSeasonBattingWeights,
@@ -106,42 +108,15 @@ function playerGameFactsFrom(
     WHERE ${where}${gameFactPlayers[player]}`;
 }
 
-const battingTotalsSql = `count(DISTINCT game_id)::integer AS games,
-    sum(plate_appearances)::integer AS "plateAppearances",sum(at_bats)::integer AS "atBats",
+const battingValueTotalsSql = `sum(at_bats)::integer AS "atBats",
     sum(hits)::integer AS hits,sum(doubles)::integer AS doubles,sum(triples)::integer AS triples,
     sum(home_runs)::integer AS "homeRuns",sum(walks)::integer AS walks,
     sum(intentional_walks)::integer AS "intentionalWalks",sum(hit_by_pitch)::integer AS "hitByPitch",
-    sum(strikeouts)::integer AS strikeouts,sum(sacrifice_flies)::integer AS "sacrificeFlies",
+    sum(sacrifice_flies)::integer AS "sacrificeFlies"`;
+const battingTotalsSql = `count(DISTINCT game_id)::integer AS games,
+    sum(plate_appearances)::integer AS "plateAppearances",${battingValueTotalsSql},
+    sum(strikeouts)::integer AS strikeouts,
     sum(sacrifice_bunts)::integer AS "sacrificeBunts",sum(runs)::integer AS runs`;
-const battingValueLeagueRows = Type.Array(
-  Type.Object(
-    { season: Type.Integer(), ...LeagueBattingTotalsSchema.properties },
-    { additionalProperties: false },
-  ),
-);
-
-async function readBattingValueReferences(client: PoolClient, seasons: readonly number[]) {
-  const supported = [...new Set(seasons)].filter(
-    (season) => regularSeasonBattingWeights(season) !== undefined,
-  );
-  const references = new Map<number, BattingValueReference>();
-  if (supported.length === 0) return references;
-  const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT r.season,${battingTotalsSql}
-     FROM analytics.current_player_game_batting f
-     JOIN analytics.current_analysis_games r USING(game_id,revision)
-     WHERE r.season=ANY($1::integer[]) AND r.competition='regular'
-     GROUP BY r.season`,
-    [supported],
-  );
-  for (const row of Value.Decode(battingValueLeagueRows, rows)) {
-    const weights = regularSeasonBattingWeights(row.season);
-    if (weights === undefined) continue;
-    const leagueRate = battingValuePerOpportunity(row, weights);
-    if (leagueRate !== null && leagueRate > 0) references.set(row.season, { weights, leagueRate });
-  }
-  return references;
-}
 
 const opposingBattingTotals = Type.Pick(LeagueBattingTotalsSchema, [
   "atBats",
@@ -168,6 +143,67 @@ const opposingBattingFactsSql = `FROM analytics.current_plate_appearances f
   JOIN analytics.current_analysis_games r USING(game_id,revision)`;
 const officialPitchingAppearance =
   "f.completed AND f.counts_as_batter_faced AND f.pitcher_id IS NOT NULL";
+const leagueBattingValueRows = Type.Array(
+  Type.Object(
+    {
+      season: Type.Integer(),
+      role: Type.Union([Type.Literal("batting"), Type.Literal("pitching")]),
+      player: Type.Union([Type.String(), Type.Null()]),
+      ...opposingBattingTotals.properties,
+    },
+    { additionalProperties: false },
+  ),
+);
+
+async function readBattingValueReferences(
+  client: PoolClient,
+  battingSeasons: readonly number[],
+  pitchingSeasons: readonly number[],
+) {
+  const seasons = [...new Set([...battingSeasons, ...pitchingSeasons])].filter(
+    (season) => regularSeasonBattingWeights(season) !== undefined,
+  );
+  const batting = new Map<number, BattingValueReference>();
+  const pitching = new Map<number, BattingValueReference>();
+  if (seasons.length === 0) return { batting, pitching };
+  const { rows } = await client.query(
+    `WITH games AS MATERIALIZED (
+       SELECT season,game_id,revision FROM analytics.current_analysis_games
+       WHERE competition='regular' AND season=ANY($1::integer[])
+     )
+     SELECT r.season,'batting' AS role,i.player_id AS player,${battingValueTotalsSql}
+     FROM games r JOIN baseball.batter_game_facts f USING(game_id,revision)
+     JOIN catalog.player_identities i ON i.identity_key=f.player_identity_key
+     GROUP BY GROUPING SETS ((r.season,i.player_id),(r.season))
+     HAVING i.player_id IS NULL OR r.season=ANY($2::integer[])
+     UNION ALL
+     SELECT r.season,'pitching',i.player_id,${opposingBattingTotalsSql}
+     FROM games r JOIN baseball.plate_appearance_facts f USING(game_id,revision)
+     JOIN catalog.player_identities i ON i.identity_key=f.pitcher_identity_key
+     WHERE r.season=ANY($3::integer[]) AND ${officialPitchingAppearance}
+     GROUP BY r.season,i.player_id
+     ORDER BY season,role,player`,
+    [seasons, battingSeasons, pitchingSeasons],
+  );
+  const samples = Value.Decode(leagueBattingValueRows, rows);
+  for (const season of seasons) {
+    const weights = regularSeasonBattingWeights(season);
+    const league = samples.find((row) => row.season === season && row.player === null);
+    if (weights === undefined || league === undefined) continue;
+    for (const [role, references] of [
+      ["batting", batting],
+      ["pitching", pitching],
+    ] as const) {
+      const players = samples.filter(
+        (row) => row.season === season && row.role === role && row.player !== null,
+      );
+      const reference = leagueBattingValueReference(league, players, weights);
+      if (reference !== undefined) references.set(season, reference);
+    }
+  }
+  return { batting, pitching };
+}
+
 const seasonOpposingBattingRows = Type.Array(
   Type.Object(
     { season: Type.Integer(), ...opposingBattingTotals.properties },
@@ -601,7 +637,8 @@ export class PlayerStatisticsRepository {
         competition === "regular"
           ? await readBattingValueReferences(
               client,
-              [...batting, ...pitching].map((row) => row.season),
+              batting.map((row) => row.season),
+              pitching.map((row) => row.season),
             )
           : undefined;
       const fipReferences =
@@ -616,7 +653,12 @@ export class PlayerStatisticsRepository {
         parameters,
         bySource,
         pitching.flatMap(({ season: year }) =>
-          battingReferences?.has(year) || fipReferences?.has(year) ? [year] : [],
+          competition === "regular" &&
+          (careerPitching !== undefined ||
+            battingReferences?.pitching.has(year) ||
+            fipReferences?.has(year))
+            ? [year]
+            : [],
         ),
       );
       return {
@@ -629,28 +671,55 @@ export class PlayerStatisticsRepository {
         fipReferences,
       };
     });
+    const battingRows = batting.map((row) => ({
+      ...battingStatistics(row),
+      relativeBattingValue: relativeBattingValue(row, battingReferences?.batting.get(row.season)),
+    }));
+    const pitchingRows = pitching.map((row) => {
+      const allowed = pitchingAllowed.get(row.season);
+      return {
+        ...pitchingStatistics(row),
+        fip: pitchingFip(row, allowed?.homeRuns, fipReferences?.get(row.season)),
+        relativePitchingValue: relativePitchingValue(
+          allowed,
+          battingReferences?.pitching.get(row.season),
+        ),
+      };
+    });
     return {
       query,
-      ...(careerBatting === undefined ? {} : { careerBatting: battingStatistics(careerBatting) }),
+      ...(careerBatting === undefined
+        ? {}
+        : {
+            careerBatting: {
+              ...battingStatistics(careerBatting),
+              relativeBattingValue: careerRelativeValue(
+                battingRows.map((row) => [
+                  row.relativeBattingValue,
+                  battingValueOpportunities(row),
+                ]),
+              ),
+            },
+          }),
       ...(careerPitching === undefined
         ? {}
-        : { careerPitching: pitchingStatistics(careerPitching) }),
-      batting: batting.map((row) => ({
-        ...battingStatistics(row),
-        relativeBattingValue: relativeBattingValue(row, battingReferences?.get(row.season)),
-      })),
-      pitching: pitching.map((row) => ({
-        ...pitchingStatistics(row),
-        fip: pitchingFip(
-          row,
-          pitchingAllowed.get(row.season)?.homeRuns,
-          fipReferences?.get(row.season),
-        ),
-        relativePitchingValue: relativePitchingValue(
-          pitchingAllowed.get(row.season),
-          battingReferences?.get(row.season),
-        ),
-      })),
+        : {
+            careerPitching: {
+              ...pitchingStatistics(careerPitching),
+              relativePitchingValue: careerRelativeValue(
+                pitchingRows.map((row) => {
+                  const allowed = pitchingAllowed.get(row.season);
+                  // A missing opposing line with official BF makes that season unsupported.
+                  return [
+                    row.relativePitchingValue,
+                    allowed === undefined ? row.battersFaced : battingValueOpportunities(allowed),
+                  ];
+                }),
+              ),
+            },
+          }),
+      batting: battingRows,
+      pitching: pitchingRows,
     };
   }
   public readSourceHash(input: AnalysisScopeQuery) {
@@ -814,7 +883,13 @@ export class PlayerStatisticsRepository {
     const result = await snapshot.client.query<Record<string, unknown>>(sql, parameters);
     const battingReference =
       valueRole !== undefined && scope.competition === "regular" && result.rows.length > 0
-        ? (await readBattingValueReferences(snapshot.client, [scope.season])).get(scope.season)
+        ? (
+            await readBattingValueReferences(
+              snapshot.client,
+              valueRole === "batting" ? [scope.season] : [],
+              valueRole === "pitching" ? [scope.season] : [],
+            )
+          )[valueRole].get(scope.season)
         : undefined;
     const fipReference =
       valueRole === "pitching" && scope.competition === "regular" && result.rows.length > 0

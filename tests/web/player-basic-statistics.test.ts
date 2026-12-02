@@ -44,7 +44,7 @@ const battingRows = [2025, 2024].map((season) =>
     ...withoutIdentity(battingTotals),
     season,
     teams: season === 2025 ? ["원정", "다른 팀"] : ["원정"],
-    relativeBattingValue: season === 2025 ? -12.5 : null,
+    relativeBattingValue: season === 2025 ? -1.25 : null,
   }),
 );
 const pitchingRows = [2025, 2024].map((season) =>
@@ -53,7 +53,7 @@ const pitchingRows = [2025, 2024].map((season) =>
     season,
     teams: ["홈"],
     fip: season === 2025 ? 2.54 : null,
-    relativePitchingValue: season === 2025 ? 15 : null,
+    relativePitchingValue: season === 2025 ? 1.5 : null,
   }),
 );
 const path = "/api/v2/analysis/statistics/player-seasons";
@@ -66,9 +66,13 @@ const annualRequests = (fetch: ReturnType<typeof mockRecords>) =>
 function mockRecords({
   batting = battingRows,
   pitching = pitchingRows,
+  careerBatting,
+  careerPitching,
   emptyCatalog = false,
   failStatistics = false,
-}: Partial<Pick<PlayerSeasonStatisticsResponse, "batting" | "pitching">> & {
+}: Partial<
+  Pick<PlayerSeasonStatisticsResponse, "batting" | "pitching" | "careerBatting" | "careerPitching">
+> & {
   emptyCatalog?: boolean;
   failStatistics?: boolean;
 } = {}) {
@@ -90,6 +94,8 @@ function mockRecords({
         query.season === undefined || row.season === query.season;
       return Response.json({
         query,
+        careerBatting: query.season === undefined ? careerBatting : undefined,
+        careerPitching: query.season === undefined ? careerPitching : undefined,
         batting: query.sourceRole === "pitcher" ? [] : batting.filter(inSeason),
         pitching: query.sourceRole === "batter" ? [] : pitching.filter(inSeason),
       });
@@ -221,7 +227,7 @@ it("shows the newest season first and combines an in-season transfer into a sing
     "0.500",
     "1.200",
     "1.700",
-    "-12.5%",
+    "-1.3σ",
   ]);
   expect(
     within(table.getAllByRole("row")[2] ?? screen.getByRole("table")).getByText("—"),
@@ -274,16 +280,24 @@ it("opens an existing date-scoped link for the requested player and preserves in
   expect(annualRequests(fetch)).toHaveLength(1);
 });
 
-it("shows signed relative pitching value in regular-season basic records", async () => {
-  mockRecords({ batting: [] });
+it("shows seasonal and career sigma scores in regular-season basic records", async () => {
+  mockRecords({
+    batting: [],
+    careerPitching: {
+      ...pitchingStatistics(withoutIdentity(pitchingTotals)),
+      relativePitchingValue: 0.83,
+    },
+  });
   show("season=2025&playerRole=pitcher&pitcher=hp1");
   const table = within(await screen.findByRole("table", { name: "연도별 투구 성적" }));
   expect(table.getByRole("columnheader", { name: "상대 피타격가치" })).toBeTruthy();
-  expect(table.getByRole("cell", { name: "+15.0%" })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "+1.5σ" })).toBeTruthy();
+  const career = table.getByRole("row", { name: /통산/ });
+  expect(within(career).getByRole("cell", { name: "+0.8σ" })).toBeTruthy();
   const fip = table.getByRole("columnheader", { name: "FIP" });
   expect(fip.previousElementSibling?.textContent).toBe("평균자책점");
   expect(table.getByRole("cell", { name: "2.54" })).toBeTruthy();
-  expect(screen.getByText(/평균보다 타격가치를 10% 낮게 허용/)).toBeTruthy();
+  expect(screen.getByText(/0σ는 같은 시즌 정규시즌 리그 평균/)).toBeTruthy();
 });
 
 it.each(["pitcher", "batter"] as const)(

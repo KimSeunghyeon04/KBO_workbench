@@ -60,8 +60,8 @@ function statisticsFetch() {
           ? []
           : [
               pitch
-                ? { ...pitchingStatistics(pitchingTotals), fip: 2.54, relativePitchingValue: 15 }
-                : { ...battingStatistics(battingTotals), relativeBattingValue: 9.09 },
+                ? { ...pitchingStatistics(pitchingTotals), fip: 2.54, relativePitchingValue: 1.5 }
+                : { ...battingStatistics(battingTotals), relativeBattingValue: 0.909 },
             ],
       }),
     );
@@ -101,7 +101,7 @@ it("defaults new statistics to confirmed regular games and distinguishes incompl
   );
   const batting = await screen.findByRole("table", { name: "타격 성적" });
   expect(within(batting).getByText("1.700")).toBeTruthy();
-  expect(within(batting).getByText("+9.1%")).toBeTruthy();
+  expect(within(batting).getByText("+0.9σ")).toBeTruthy();
   expect(fetch.mock.calls[0]?.[0]).toContain("competition=regular");
   expect(fetch.mock.calls[0]?.[0]).toContain("minPA=0");
   expect(within(batting).queryByRole("columnheader", { name: "2B" })).toBeNull();
@@ -123,7 +123,7 @@ it("defaults new statistics to confirmed regular games and distinguishes incompl
   expect(within(pitching).getByText("—")).toBeTruthy();
   expect(within(pitching).getByText("3.00")).toBeTruthy();
   expect(within(pitching).getByText("1/2")).toBeTruthy();
-  expect(within(pitching).getByText("+15.0%")).toBeTruthy();
+  expect(within(pitching).getByText("+1.5σ")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("성적 정렬"), { target: { value: "fip" } });
   await waitFor(() => {
     expect(fetch.mock.lastCall?.[0]).toContain("sort=fip");

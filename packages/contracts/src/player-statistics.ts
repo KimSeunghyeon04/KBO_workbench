@@ -157,8 +157,12 @@ export const PlayerSeasonStatisticsQuerySchema = Type.Object(
 export const PlayerSeasonStatisticsResponseSchema = Type.Object(
   {
     query: PlayerSeasonStatisticsQuerySchema,
-    careerBatting: Type.Optional(Type.Object({ ...battingTotals, ...battingRates }, strict)),
-    careerPitching: Type.Optional(Type.Object({ ...pitchingTotals, ...pitchingRates }, strict)),
+    careerBatting: Type.Optional(
+      Type.Object({ ...battingTotals, ...battingRates, relativeBattingValue: nullable }, strict),
+    ),
+    careerPitching: Type.Optional(
+      Type.Object({ ...pitchingTotals, ...pitchingRates, relativePitchingValue: nullable }, strict),
+    ),
     batting: Type.Array(playerSeasonBattingRow),
     pitching: Type.Array(playerSeasonPitchingRow),
   },

@@ -1289,23 +1289,25 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
     );
     const regular = { season: 2025, competition: "regular" } as const;
     const full = await repository.playerSeasons({ player: "naver:a1", ...regular });
-    expect(full.batting).toMatchObject([{ atBats: 2, homeRuns: 1, relativeBattingValue: 0 }]);
+    expect(full.batting).toMatchObject([{ atBats: 2, homeRuns: 1, relativeBattingValue: null }]);
     const selected = { ...regular, dateFrom: "2025-07-01" };
     const selectedPlayer = await repository.playerSeasons({ player: "naver:a1", ...selected });
-    expect(selectedPlayer.batting).toMatchObject([{ atBats: 1, relativeBattingValue: 100 }]);
+    expect(selectedPlayer.batting).toMatchObject([{ atBats: 1, relativeBattingValue: null }]);
     const selectedRanking = await repository.batting({ ...selected, playerId: "a1", minPA: 1 });
-    expect(selectedRanking.rows).toMatchObject([{ teamId: "NEW_AWAY", relativeBattingValue: 100 }]);
+    expect(selectedRanking.rows).toMatchObject([
+      { teamId: "NEW_AWAY", relativeBattingValue: null },
+    ]);
     const teams = await repository.batting({
       ...regular,
       group: "team",
       sort: "relativeBattingValue",
     });
     expect(teams.rows).toMatchObject([
-      { teamId: "NEW_AWAY", relativeBattingValue: 100 },
-      { teamId: "AWAY", relativeBattingValue: -100 },
+      { teamId: "AWAY", relativeBattingValue: null },
+      { teamId: "NEW_AWAY", relativeBattingValue: null },
     ]);
     const fullPitching = await repository.playerSeasons({ player: "naver:hp1", ...regular });
-    expect(fullPitching.pitching).toMatchObject([{ battersFaced: 2, relativePitchingValue: 0 }]);
+    expect(fullPitching.pitching).toMatchObject([{ battersFaced: 2, relativePitchingValue: null }]);
     expect(fullPitching.pitching[0]?.fip).toBeNull();
     const selectedPitching = await repository.playerSeasons({
       player: "hp1",
@@ -1313,7 +1315,7 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
       ...selected,
     });
     expect(selectedPitching.pitching).toMatchObject([
-      { battersFaced: 1, relativePitchingValue: -100 },
+      { battersFaced: 1, relativePitchingValue: null },
     ]);
     const rankedPitchers = await repository.pitching({
       ...regular,
@@ -1327,14 +1329,100 @@ describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
         relativePitchingValue,
       ]),
     ).toEqual([
-      ["HOME", 100],
-      ["NEW_HOME", -100],
+      ["HOME", null],
+      ["NEW_HOME", null],
     ]);
     const selectedPitchingTeams = await repository.pitching({ ...selected, group: "team" });
     expect(selectedPitchingTeams.rows).toMatchObject([
-      { teamId: "NEW_HOME", relativePitchingValue: -100 },
+      { teamId: "NEW_HOME", relativePitchingValue: null },
     ]);
   });
+
+  it("calculates seasonal and career sigma scores using the full league and role-specific spreads", async () => {
+    const competitions = new GameCompetitionRepository(pool);
+    for (const [season, games] of [
+      [
+        2025,
+        [
+          ["a1", "hp1", 400, 0],
+          ["a2", "hp2", 399, 1],
+          ["a3", "hp1", 0, 1],
+        ],
+      ],
+      [
+        2026,
+        [
+          ["a1", "hp1", 599, 1],
+          ["a2", "hp2", 400, 0],
+        ],
+      ],
+    ] as const) {
+      const entries: { sourceGameId: string; gameDate: string; competition: "regular" }[] = [];
+      for (const [index, [batterId, pitcherId, homeRuns, outs]] of games.entries()) {
+        const gameId = `sigma-${season}-${index}`;
+        const gameDate = `${season}-${index === 0 ? "07" : "06"}-0${index + 1}`;
+        const document = parseStagingGameDocumentV2(
+          makeDocument([
+            { kind: "half_inning_start", payload: {} },
+            ...Array.from({ length: homeRuns + outs }, (_, i) => [
+              { kind: "batter_start", payload: { batterId, pitcherId } },
+              { kind: "pitch", payload: { call: "in_play" } },
+              {
+                kind: "plate_result",
+                payload: {
+                  result: i < homeRuns ? "home_run" : "field_out",
+                  batterId,
+                  pitcherId,
+                },
+              },
+            ]).flat(),
+          ]),
+        );
+        await store.importRevision({
+          ...document,
+          source: { ...document.source, sourceGameId: gameId },
+          metadata: { ...document.metadata, gameId, season, gameDate },
+        });
+        entries.push({ sourceGameId: gameId, gameDate, competition: "regular" });
+      }
+      await competitions.adopt(competitionFixture(season, entries));
+    }
+
+    const repository = new PlayerStatisticsRepository(pool);
+    const regular = { competition: "regular" } as const;
+    const batting = await repository.playerSeasons({ ...regular, player: "naver:a1" });
+    // 2025 league HR rate is 799/801. The two qualified batters differ by 1/400.
+    expect(batting.batting[0]?.relativeBattingValue).toBeCloseTo(-0.8, 9);
+    expect(batting.batting[1]?.relativeBattingValue).toBeCloseTo(1600 / 801, 9);
+    expect(batting.careerBatting?.relativeBattingValue).toBeCloseTo(
+      (400 * (1600 / 801) - 600 * 0.8) / 1000,
+      9,
+    );
+
+    // The two pitchers faced 401 and 400 batters in 2025, so the center is weighted differently.
+    const pitching = await repository.playerSeasons({ ...regular, player: "naver:hp1" });
+    expect(pitching.pitching[0]?.relativePitchingValue).toBeCloseTo(0.8, 9);
+    expect(pitching.pitching[1]?.relativePitchingValue).toBeCloseTo(-800 / 801, 9);
+    expect(pitching.careerPitching?.relativePitchingValue).toBeCloseTo(
+      (600 * 0.8 - 401 * (800 / 801)) / 1001,
+      9,
+    );
+    const slice = await repository.batting({
+      ...regular,
+      season: 2025,
+      dateFrom: "2025-07-01",
+      minPA: 400,
+      playerId: "a1",
+    });
+    expect(slice.rows[0]?.relativeBattingValue).toBeCloseTo(1600 / 801, 9);
+    const ranked = await repository.pitching({
+      ...regular,
+      season: 2025,
+      sort: "relativePitchingValue",
+    });
+    expect(ranked.rows.map((row) => row.playerId)).toEqual(["hp2", "hp1"]);
+    expect(ranked.rows[0]?.relativePitchingValue).toBeCloseTo(802 / 801, 9);
+  }, 30000);
 
   it("uses the full regular-season ERA to calibrate FIP for a selected player and period", async () => {
     const strikeout = pitchAnalysisFixture(2025);

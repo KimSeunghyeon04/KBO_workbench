@@ -9,9 +9,8 @@ import {
   formatStatNumber as number,
   formatStatPercent as percent,
   formatInnings as innings,
-  formatRelativeBattingValue,
-  relativeBattingValueNote,
-  relativePitchingValueNote,
+  formatRelativeValue,
+  relativeValueNote,
   fipNote,
 } from "./statistics-format";
 import "../styles/player-statistics.css";
@@ -59,7 +58,7 @@ const battingColumns: readonly Column<BattingStatisticsRow>[] = [
   {
     key: "relativeBattingValue",
     label: "상대 타격가치",
-    value: (r) => formatRelativeBattingValue(r.relativeBattingValue),
+    value: (r) => formatRelativeValue(r.relativeBattingValue),
   },
   { key: "kRate", label: "K%", value: (r) => percent(r.kRate) },
   { key: "bbRate", label: "BB%", value: (r) => percent(r.bbRate) },
@@ -90,7 +89,7 @@ const pitchingColumns: readonly Column<PitchingStatisticsRow>[] = [
   {
     key: "relativePitchingValue",
     label: "상대 피타격가치",
-    value: (r) => formatRelativeBattingValue(r.relativePitchingValue),
+    value: (r) => formatRelativeValue(r.relativePitchingValue),
   },
   { key: "knownErGames", label: "ER 확인 경기", value: (r) => r.knownErGames + "/" + r.games },
   { key: "knownErOuts", label: "확인 이닝", value: (r) => innings(r.knownErOuts), fullOnly: true },
@@ -194,7 +193,7 @@ export function BattingTable(
         columns={battingColumns}
         sampleKey="plateAppearances"
       />
-      <p className="analysis-caption">{relativeBattingValueNote}</p>
+      <p className="analysis-caption">{relativeValueNote}</p>
       {props.view !== "summary" && (
         <p className="analysis-caption">
           G(경기)는 수집 원장에서 타격 기록이 생성된 경기 수입니다. 무타석·무득점 출전은 빠질 수
@@ -220,7 +219,7 @@ export function PitchingTable(
         columns={pitchingColumns}
         sampleKey="battersFaced"
       />
-      <p className="analysis-caption">{relativePitchingValueNote}</p>
+      <p className="analysis-caption">{relativeValueNote}</p>
       {props.rows.some((row) => row.fip !== null) && <p className="analysis-caption">{fipNote}</p>}
       {props.view !== "summary" && (
         <p className="analysis-caption">

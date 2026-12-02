@@ -1,10 +1,9 @@
 import type { PlayerSeasonStatisticsResponse } from "@kbo/contracts";
 import {
   formatInnings,
-  formatRelativeBattingValue,
+  formatRelativeValue,
   formatStatNumber,
-  relativeBattingValueNote,
-  relativePitchingValueNote,
+  relativeValueNote,
   fipNote,
 } from "./statistics-format";
 import { PlayerRecordTable } from "./player-record-table";
@@ -46,10 +45,7 @@ export function PlayerSeasonRecords({
 >) {
   const both = batting.length > 0 && pitching.length > 0;
   const allBatting = careerBatting
-    ? [
-        { ...careerBatting, season: "통산" as const, teams: [], relativeBattingValue: null },
-        ...batting,
-      ]
+    ? [{ ...careerBatting, season: "통산" as const, teams: [] }, ...batting]
     : batting;
   const allPitching = careerPitching
     ? [
@@ -58,7 +54,6 @@ export function PlayerSeasonRecords({
           season: "통산" as const,
           teams: [],
           fip: null,
-          relativePitchingValue: null,
         },
         ...pitching,
       ]
@@ -82,11 +77,10 @@ export function PlayerSeasonRecords({
                 formatStatNumber(row.obp),
                 formatStatNumber(row.slg),
                 formatStatNumber(row.ops),
-                formatRelativeBattingValue(row.relativeBattingValue),
+                formatRelativeValue(row.relativeBattingValue),
               ],
             }))}
           />
-          <p className="analysis-caption">{relativeBattingValueNote}</p>
         </section>
       )}
       {pitching.length > 0 && (
@@ -116,12 +110,11 @@ export function PlayerSeasonRecords({
                 row.walks,
                 formatStatNumber(row.era, 2),
                 formatStatNumber(row.fip, 2),
-                formatRelativeBattingValue(row.relativePitchingValue),
+                formatRelativeValue(row.relativePitchingValue),
                 `${row.knownErGames}/${row.games}`,
               ],
             }))}
           />
-          <p className="analysis-caption">{relativePitchingValueNote}</p>
           {pitching.some((row) => row.fip !== null) && (
             <p className="analysis-caption">{fipNote}</p>
           )}
@@ -132,6 +125,11 @@ export function PlayerSeasonRecords({
           )}
         </section>
       )}
+      <p className="analysis-caption">
+        {relativeValueNote}
+        {(careerBatting !== undefined || careerPitching !== undefined) &&
+          " 통산은 시즌별 점수를 계산에 들어간 타석 수로 가중평균한 값입니다."}
+      </p>
     </div>
   );
 }

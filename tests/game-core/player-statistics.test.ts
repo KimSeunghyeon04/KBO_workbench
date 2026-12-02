@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   battingStatistics,
   battingValuePerOpportunity,
+  careerRelativeValue,
+  leagueBattingValueReference,
   pitchingFip,
   pitchingStatistics,
   regularSeasonFipReference,
@@ -55,11 +57,12 @@ it("centers the RE-weighted batting rate on zero and distinguishes empty samples
     sacrificeBunts: 2,
   };
   expect(battingValuePerOpportunity(row, weights)).toBe(21 / 13);
-  expect(relativeBattingValue(row, { weights, leagueRate: 21 / 13 })).toBe(0);
-  expect(relativeBattingValue(row, { weights, leagueRate: 21 / 26 })).toBe(100);
+  const reference = { weights, leagueRate: 1, standardDeviation: 0.5 };
+  expect(relativeBattingValue(row, { ...reference, leagueRate: 21 / 13 })).toBe(0);
+  expect(relativeBattingValue(row, reference)).toBeCloseTo(16 / 13);
   expect(relativeBattingValue(row, undefined)).toBeNull();
-  expect(relativePitchingValue(row, { weights, leagueRate: 21 / 13 })).toBe(0);
-  expect(relativePitchingValue(row, { weights, leagueRate: 21 / 26 })).toBe(-100);
+  expect(relativePitchingValue(row, { ...reference, leagueRate: 21 / 13 })).toBe(0);
+  expect(relativePitchingValue(row, reference)).toBeCloseTo(-16 / 13);
 
   const noReach = {
     ...row,
@@ -71,12 +74,53 @@ it("centers the RE-weighted batting rate on zero and distinguishes empty samples
     hitByPitch: 0,
     sacrificeFlies: 0,
   };
-  const reference = { weights, leagueRate: 1 };
-  expect(relativeBattingValue(noReach, reference)).toBe(-100);
+  expect(relativeBattingValue(noReach, reference)).toBe(-2);
   expect(relativeBattingValue({ ...noReach, atBats: 0 }, reference)).toBeNull();
-  expect(relativePitchingValue(noReach, reference)).toBe(100);
+  expect(relativePitchingValue(noReach, reference)).toBe(2);
   expect(relativePitchingValue({ ...noReach, atBats: 0 }, reference)).toBeNull();
   expect(relativePitchingValue(undefined, reference)).toBeNull();
+});
+
+it("uses the entire league rate and the unweighted variation of qualified players", () => {
+  const weights = [1, 1, 1, 1, 1, 1] as const;
+  const line = (atBats: number, hits: number) => ({
+    atBats,
+    hits,
+    doubles: 0,
+    triples: 0,
+    homeRuns: 0,
+    walks: 1,
+    intentionalWalks: 1,
+    hitByPitch: 0,
+    sacrificeFlies: 0,
+  });
+  const league = line(1600, 500);
+  const a = line(400, 100);
+  const b = line(800, 400);
+  const below = line(399, 0);
+  const reference = leagueBattingValueReference(league, [a, b, below, line(1, 0)], weights);
+  expect(reference).toMatchObject({ leagueRate: 0.3125, standardDeviation: 0.125 });
+  expect(relativeBattingValue(b, reference)).toBe(1.5);
+  expect(relativePitchingValue(b, reference)).toBe(-1.5);
+  expect(leagueBattingValueReference(league, [a, below], weights)).toBeUndefined();
+  expect(leagueBattingValueReference(league, [a, a, a], weights)).toBeUndefined();
+});
+
+it("averages unrounded season scores by eligible opportunities", () => {
+  expect(
+    careerRelativeValue([
+      [1.5, 600],
+      [-0.5, 300],
+      [null, 0],
+    ]),
+  ).toBeCloseTo(5 / 6);
+  expect(
+    careerRelativeValue([
+      [1, 300],
+      [null, 1],
+    ]),
+  ).toBeNull();
+  expect(careerRelativeValue([[null, 0]])).toBeNull();
 });
 
 it("counts intentional walks and sacrifices in their proper split denominators", () => {

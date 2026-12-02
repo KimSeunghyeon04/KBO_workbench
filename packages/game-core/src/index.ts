@@ -85,7 +85,10 @@ export {
   type FipReference,
 } from "./pitching-fip.js";
 export {
+  battingValueOpportunities,
   battingValuePerOpportunity,
+  careerRelativeValue,
+  leagueBattingValueReference,
   regularSeasonBattingWeights,
   relativeBattingValue,
   relativePitchingValue,

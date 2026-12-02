@@ -1492,14 +1492,22 @@ try {
         const statisticLabel = await header.innerText();
         const position = await header.evaluate((cell) => cell.cellIndex + 1);
         const first = page.locator("table tbody tr").first();
-        if (!/^[+-]?\d+\.\d%$/.test(await first.locator(`td:nth-child(${position})`).innerText())) {
-          throw new Error("Sorted regular-season relative value is missing.");
+        if (await first.locator(`td:nth-child(${position})`).innerText() !== "\u2014") {
+          throw new Error("The fixture league has too few qualified players for a sigma score.");
         }
         await first.getByRole("link").click();
         const annual = page.locator(".player-season-records table").filter({
           has: page.getByRole("columnheader", { name: statisticLabel, exact: true }),
         });
-        await annual.getByText(/^[+-]?\d+\.\d%$/).first().waitFor();
+        const career = annual.getByRole("row").filter({
+          has: page.getByRole("rowheader", { name: "\ud1b5\uc0b0", exact: true }),
+        });
+        await career.waitFor();
+        const annualPosition = await annual.getByRole("columnheader", { name: statisticLabel, exact: true })
+          .evaluate((cell) => cell.cellIndex + 1);
+        if (await career.locator(`td:nth-child(${annualPosition})`).innerText() !== "\u2014") {
+          throw new Error("The fixture career has no supported season sigma scores.");
+        }
         await page.setViewportSize({ width: 390, height: 844 });
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) {
           throw new Error("Season records caused horizontal page overflow.");
