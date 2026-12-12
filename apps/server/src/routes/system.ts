@@ -16,10 +16,9 @@ export const systemRoutes: FastifyPluginAsyncTypebox<RouteContext> = async (app,
     buildSystemStatus(context.config, context.pool),
   );
   const readCounts = async (stagingGameIds: readonly string[], healthy = true) => {
-    const { stored, alreadyStored } = healthy
-      ? await context.runtime.revisionStore.storedGameCounts(stagingGameIds)
-      : { stored: 0, alreadyStored: 0 };
-    return { readyToImport: stagingGameIds.length - alreadyStored, stored };
+    // A corrected staging document can be imported as another revision of a stored game.
+    const stored = healthy ? (await context.runtime.revisionStore.storedGameCounts([])).stored : 0;
+    return { readyToImport: stagingGameIds.length, stored };
   };
   app.get("/health/live", { schema: { response: { 200: HealthStatusSchema } } }, async () => ({
     status: "ok" as const,

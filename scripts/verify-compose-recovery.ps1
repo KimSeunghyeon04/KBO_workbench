@@ -62,6 +62,15 @@ function Get-Sha256Hex([string]$Path) {
   }
 }
 
+function Assert-ImportCounts([int]$ExpectedReady, [int]$ExpectedStored) {
+  foreach ($endpoint in @("dashboard", "database/status")) {
+    $summary = Invoke-RestMethod -Uri "$baseUrl/api/v2/$endpoint"
+    if ($summary.counts.readyToImport -ne $ExpectedReady -or $summary.counts.stored -ne $ExpectedStored) {
+      throw "Unexpected import counts at $endpoint (ready=$($summary.counts.readyToImport), stored=$($summary.counts.stored))"
+    }
+  }
+}
+
 function Assert-BrowserUi {
   $browserSmoke = @'
 import { chromium } from "playwright";
@@ -527,6 +536,7 @@ try {
   $system = Invoke-RestMethod -Uri "$baseUrl/api/v2/system/status"
   if (@($system.recentFailures).Count -lt 1) { throw "Settings 실패 진단이 비어 있습니다." }
 
+  Assert-ImportCounts 2 0
   $importBody = @{ idempotencyKey = "stage6-ready-batch-import-key" } | ConvertTo-Json -Compress
   $created = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v2/import-jobs/batch" `
     -ContentType "application/json" -Body $importBody
@@ -598,6 +608,7 @@ try {
   $null = Invoke-RestMethod -Method Post -Uri `
     "$baseUrl/api/v2/correction-sessions/$($session.sessionId)/commit" `
     -ContentType "application/json" -Body $commitBody
+  Assert-ImportCounts 1 2
   $revisionImportBody = @{
     gameId = "golden-game-1"
     idempotencyKey = "e2e-revision-two-import"
@@ -613,6 +624,7 @@ try {
   if ($revisionJob.status -ne "succeeded" -or $revisionJob.revision -ne 2) {
     throw "격리 E2E revision 2 적재가 실패했습니다: $($revisionJob.error)"
   }
+  Assert-ImportCounts 0 2
   $manifest = Invoke-RestMethod -Uri `
     "$baseUrl/api/v2/games/golden-game-1/revisions/2/replay-manifest"
   if (
