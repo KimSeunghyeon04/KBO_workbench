@@ -1,6 +1,6 @@
 @media (min-width: 1101px) and (min-height: 720px) {
   .main-content:has(.replay-page) {
-    min-height: calc(100vh - 56px);
+    min-height: calc(100vh - var(--topbar-height));
     padding-top: 14px;
     padding-bottom: 14px;
     overflow: visible;
@@ -151,13 +151,13 @@
   .sidebar {
     position: fixed;
     z-index: 20;
-    top: 56px;
+    top: var(--topbar-height);
     right: 0;
     left: 0;
     display: none;
     width: auto;
     height: auto;
-    max-height: calc(100dvh - 56px);
+    max-height: calc(100dvh - var(--topbar-height));
     padding: 8px 12px 12px;
     border-right: 0;
     border-bottom: 1px solid #dfe3e0;
@@ -768,12 +768,7 @@
     min-height: 44px;
   }
   .topbar {
-    height: 96px;
     padding: 8px 16px 0;
     gap: 4px 8px;
-  }
-  .sidebar.open {
-    top: 96px;
-    max-height: calc(100dvh - 96px);
   }
 }

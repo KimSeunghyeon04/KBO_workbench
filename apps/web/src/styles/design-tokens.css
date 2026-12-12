@@ -9,6 +9,13 @@
   --ui-danger: #a33b32;
   --ui-warning: #8c591f;
   --ui-radius: 4px;
+  --topbar-height: 56px;
+}
+
+@media (max-width: 600px) {
+  :root {
+    --topbar-height: 96px;
+  }
 }
 
 ::selection {
@@ -22,7 +29,7 @@ textarea {
 }
 
 html {
-  scroll-padding-top: 76px;
+  scroll-padding-top: calc(var(--topbar-height) + 20px);
   scrollbar-color: #b7c5bd var(--ui-surface-subtle);
 }
 

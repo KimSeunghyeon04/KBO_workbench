@@ -80,7 +80,7 @@ dd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
+  height: var(--topbar-height);
   padding: 0 24px;
   border-bottom: 1px solid #dfe3e0;
   background: #ffffff;
@@ -124,16 +124,16 @@ dd {
 
 .body-grid {
   display: grid;
-  min-height: calc(100vh - 56px);
+  min-height: calc(100vh - var(--topbar-height));
   grid-template-columns: 208px minmax(0, 1fr);
 }
 
 .sidebar {
   position: sticky;
-  top: 56px;
+  top: var(--topbar-height);
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 56px);
+  height: calc(100vh - var(--topbar-height));
   padding: 28px 16px;
   gap: 3px;
   border-right: 1px solid #dfe3e0;
@@ -688,8 +688,6 @@ dd {
 }
 @media (max-width: 600px) {
   .topbar {
-    height: auto;
-    min-height: 56px;
     flex-wrap: wrap;
     padding: 10px 16px 0;
     gap: 8px;
@@ -706,8 +704,5 @@ dd {
   }
   .topbar-actions {
     margin-left: auto;
-  }
-  .sidebar.open {
-    top: 94px;
   }
 }
