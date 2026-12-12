@@ -311,8 +311,7 @@ function explicitMovement(
       prior?.responsiblePitcherId ??
       occupant?.responsiblePitcherId ??
       fallbackPitcherId,
-    reason:
-      event.payload.context.kind === "plate_result" ? "plate_result" : event.payload.context.reason,
+    reason: event.payload.context.reason ?? "plate_result",
     derived: false,
     sequence: event.sequence,
   };

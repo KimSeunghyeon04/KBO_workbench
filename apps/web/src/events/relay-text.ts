@@ -56,7 +56,7 @@ const runnerReasonLabels: Readonly<Record<string, string>> = {
   wild_pitch: "폭투로",
   passed_ball: "포일로",
   balk: "보크로",
-  defensive_indifference: "다른주자수비하는 사이",
+  defensive_indifference: "수비 무관심으로",
   error: "실책으로",
   appeal: "어필 플레이로",
 };
@@ -100,7 +100,7 @@ export function suggestedRelayText(
     if (event.payload.outcome === "out")
       return `${from}주자 ${player(event.payload.runnerId)} : ${to}에서 아웃`;
     const reason =
-      event.payload.context.kind === "independent" && event.payload.context.reason !== "other"
+      event.payload.context.reason !== undefined && event.payload.context.reason !== "other"
         ? `${runnerReasonLabels[event.payload.context.reason] ?? ""} `
         : "";
     return `${from}주자 ${player(event.payload.runnerId)} : ${reason}${to}까지 진루`;

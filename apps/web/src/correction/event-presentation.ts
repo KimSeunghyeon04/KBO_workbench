@@ -230,7 +230,7 @@ function eventSummary(
   if (event.kind === "runner_advance") {
     const link =
       event.payload.context.kind === "plate_result"
-        ? `결과 ${event.payload.context.plateResultEventId} 연결`
+        ? `결과 ${event.payload.context.plateResultEventId} 연결${event.payload.context.reason ? " · " + runnerReasonLabel(event.payload.context.reason) : ""}`
         : runnerReasons[event.payload.context.reason];
     return `${player(event.payload.runnerId)} · ${base(event.payload.fromBase)}→${base(event.payload.toBase)} · ${event.payload.outcome} · ${link}`;
   }

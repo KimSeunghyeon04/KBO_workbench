@@ -4,7 +4,14 @@ import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { describe, expect, it } from "vitest";
 
-import { normalizeNaverRelay, type RelayBlockInput, type RelayRosterPlayer } from "@kbo/collection";
+import { parseStagingGameDocumentV2 } from "@kbo/contracts";
+import {
+  hashRawGameBundle,
+  buildNaverRunnerRulingCorrections,
+  normalizeNaverRelay,
+  type RelayBlockInput,
+  type RelayRosterPlayer,
+} from "@kbo/collection";
 import { compileStagingGameDocumentV2 } from "@kbo/game-core";
 
 const players: readonly RelayRosterPlayer[] = [
@@ -512,6 +519,123 @@ describe("Naver 평면 relay 원장 정규화", () => {
     );
   });
 
+  it.each([
+    ["도루로 2루까지 진루", "safe", "stolen_base"],
+    ["이중도루로 2루까지 진루", "safe", "stolen_base"],
+    ["도루실패아웃 (포수->유격수 태그아웃)", "out", "caught_stealing"],
+    ["도루실패 기록하며 2루까지 진루 (포구 실책)", "safe", "caught_stealing"],
+    ["무관심도루로 2루까지 진루", "safe", "defensive_indifference"],
+    ["수비 무관심으로 2루까지 진루", "safe", "defensive_indifference"],
+    ["이중도루 실패시 홈인", "scored", "other"],
+  ])("주자 본인의 이동과 판정을 구분한다 %s", (text, outcome, reason) => {
+    const runner = row(1, "runner_advance", "1루주자 원정1 : " + text, {
+      runnerId: "a1",
+      fromBase: 1,
+      toBase: outcome === "scored" ? 4 : 2,
+    });
+    const start = row(0, "half_inning_start", "1회초 시작");
+    expect(normalize([start, runner]).events[1]).toMatchObject({
+      kind: "runner_advance",
+      payload: { outcome, context: { kind: "independent", reason } },
+    });
+    const linked = normalize([start, { ...runner, plateResultEventId: "pa" }]).events[1];
+    expect(linked?.kind === "runner_advance" && linked.payload.context).toEqual({
+      kind: "plate_result",
+      plateResultEventId: "pa",
+      ...(reason === "other" ? {} : { reason }),
+    });
+  });
+
+  it("원문 위치로 이전 판정만 교체하고 수동 판정과 원문이 다른 행은 보류한다", () => {
+    const text = "1루주자 원정1 : 도루실패 기록하며 2루까지 진루 (송구 실책)";
+    const rows = [
+      row(0, "half_inning_start", "1회초 시작"),
+      row(1, "runner_advance", text, { runnerId: "a1", fromBase: 1, toBase: 2 }),
+    ];
+    const events = normalize(rows).events;
+    const template = documentFor(events);
+    const bundle = {
+      gameId: template.metadata.gameId,
+      collectedAt: template.source.collectedAt,
+      payloads: { relay_001: { textRelays: [block(1, "top", rows).block] } },
+      missingEndpoints: [],
+    };
+    const runner = events[1];
+    if (runner?.kind !== "runner_advance") throw new Error("missing runner");
+    const original = {
+      ...runner,
+      payload: { ...runner.payload, context: { kind: "independent", reason: "stolen_base" } },
+    };
+    function draft(event: unknown) {
+      return parseStagingGameDocumentV2({
+        ...template,
+        source: { ...template.source, sourceBundleHash: hashRawGameBundle(bundle) },
+        events: [events[0], event],
+      });
+    }
+    expect(buildNaverRunnerRulingCorrections(draft(original), bundle)).toEqual({
+      replacements: [runner],
+      conflicts: [],
+    });
+    expect(buildNaverRunnerRulingCorrections(draft(runner), bundle)).toEqual({
+      replacements: [],
+      conflicts: [],
+    });
+    for (const changed of [
+      { ...original, relayText: "수동 판정" },
+      {
+        ...original,
+        payload: { ...original.payload, context: { kind: "independent", reason: "error" } },
+      },
+    ]) {
+      expect(buildNaverRunnerRulingCorrections(draft(changed), bundle)).toEqual({
+        replacements: [],
+        conflicts: [runner.identity.eventId],
+      });
+    }
+    expect(() =>
+      buildNaverRunnerRulingCorrections(draft(original), { ...bundle, payloads: {} }),
+    ).toThrow(/해시/);
+  });
+
+  it("아웃이나 진루 근거가 없는 도루 실패는 실제 이동을 추정하지 않는다", () => {
+    const text = "1루주자 원정1 : 도루 실패";
+    const { events } = normalize([
+      row(0, "half_inning_start", "1회초 시작"),
+      row(1, "runner_advance", text, { runnerId: "a1", fromBase: 1, toBase: 2 }),
+    ]);
+    expect(events[1]).toMatchObject({ kind: "unresolved", relayText: text });
+  });
+
+  it.each([
+    ["strikeout", "삼진 아웃", "도루로 3루까지 진루", "stolen_base"],
+    ["walk", "볼넷", "도루실패아웃", "caught_stealing"],
+  ])(
+    "%s 직후 주자 이동은 같은 플레이와 독립된 도루 판정을 모두 유지한다",
+    (result, label, text, reason) => {
+      const events = normalize([
+        row(0, "half_inning_start", "1회초 시작"),
+        row(1, "batter_start", "원정2 타석", { batterId: "a2", pitcherId: "hp1" }),
+        row(2, "plate_result", "원정2 : " + label, { result, batterId: "a2", pitcherId: "hp1" }),
+        row(3, "runner_advance", "2루주자 원정1 : " + text, {
+          runnerId: "a1",
+          fromBase: 2,
+          toBase: 3,
+        }),
+      ]).events;
+      expect(events[3]).toMatchObject({
+        kind: "runner_advance",
+        payload: {
+          context: {
+            kind: "plate_result",
+            plateResultEventId: events[2]?.identity.eventId,
+            reason,
+          },
+        },
+      });
+    },
+  );
+
   it("이중도루 실패 상황에서 진루한 주자를 도루 실패 아웃으로 오인하지 않는다", () => {
     const normalized = normalize([
       row(0, "half_inning_start", "1회초 시작"),
@@ -530,7 +654,7 @@ describe("Naver 평면 relay 원장 정규화", () => {
     const [safeRunner, outRunner] = normalized.events.slice(1);
     expect(safeRunner?.kind === "runner_advance" ? safeRunner.payload : null).toMatchObject({
       outcome: "safe",
-      context: { kind: "independent", reason: "stolen_base" },
+      context: { kind: "independent", reason: "other" },
     });
     expect(outRunner?.kind === "runner_advance" ? outRunner.payload : null).toMatchObject({
       outcome: "out",

@@ -10,10 +10,37 @@ import { BATTED_BALL_CASES } from "../helpers/batted-ball-cases.js";
 
 import {
   emptyForm,
+  formFrom,
   eventFromForm,
   resultDefaults,
   validateForm,
 } from "../../apps/web/src/correction/event-editor-registry.js";
+
+it("결과에 연결된 실책 세이프의 도루 실패 판정을 편집 후에도 보존한다", () => {
+  const document = fixture();
+  const result = document.events[0];
+  if (!result) throw new Error("missing result");
+  const runner: StagingRelayEvent = {
+    ...result,
+    kind: "runner_advance",
+    relayText: "주자 진루",
+    payload: {
+      runnerId: "a1",
+      fromBase: 1,
+      toBase: 2,
+      outcome: "safe",
+      context: { kind: "plate_result", plateResultEventId: "pa", reason: "caught_stealing" },
+    },
+  };
+  const form = formFrom({ mode: "replace_event", eventId: runner.identity.eventId }, runner);
+  expect(eventFromForm({ ...form, toBase: "3" }, document, runner)).toMatchObject({
+    payload: { ...runner.payload, toBase: 3 },
+  });
+  expect(eventFromForm({ ...form, reason: "other" }, document, runner)?.payload).toEqual({
+    ...runner.payload,
+    context: { kind: "plate_result", plateResultEventId: "pa" },
+  });
+});
 
 describe("타석 결과 편집기 타구 정보", () => {
   it("계약의 모든 타석 결과를 검증한다", () => {

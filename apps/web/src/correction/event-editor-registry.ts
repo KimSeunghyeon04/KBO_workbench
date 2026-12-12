@@ -2,6 +2,8 @@ import {
   canonicalStringify,
   plateResultAllowsBattedBall,
   StagingRelayEventSchema,
+  RunnerStealRulingSchema,
+  RunnerAdvanceReasonSchema,
   type Half,
   type Side,
   type StagingGameDocumentV2,
@@ -137,7 +139,7 @@ export function formFrom(request: DrawerRequest, event: StagingRelayEvent | unde
         event.payload.context.kind === "plate_result"
           ? event.payload.context.plateResultEventId
           : "",
-      reason: event.payload.context.kind === "independent" ? event.payload.context.reason : "other",
+      reason: event.payload.context.reason ?? "other",
     };
   if (event.kind === "substitution")
     return {
@@ -347,7 +349,11 @@ export function eventFromForm(
           : { responsiblePitcherId: form.responsiblePitcherId }),
         context:
           form.contextKind === "plate_result"
-            ? { kind: "plate_result", plateResultEventId: form.plateResultEventId }
+            ? {
+                kind: "plate_result",
+                plateResultEventId: form.plateResultEventId,
+                ...(form.reason === "other" ? {} : { reason: form.reason }),
+              }
             : { kind: "independent", reason: form.reason },
       },
     });
@@ -466,6 +472,8 @@ export function validateForm(
       return "도착 루는 1~3 정수여야 합니다.";
     if (form.outcome === "out" && !enumIncludes(RUNNER_OUT_KINDS, form.outKind))
       return "주자 아웃 종류가 올바르지 않습니다.";
+    if (form.contextKind === "plate_result" && !enumIncludes(LINKED_RUNNER_REASONS, form.reason))
+      return "연결된 주자의 기록 판정이 올바르지 않습니다.";
     if (form.contextKind === "independent" && !enumIncludes(RUNNER_REASONS, form.reason))
       return "독립 주자 이동 사유가 올바르지 않습니다.";
   }
@@ -548,18 +556,11 @@ export const PLATE_RESULTS = [
   "triple_play",
   "other",
 ] as const;
-export const RUNNER_REASONS = [
-  "stolen_base",
-  "caught_stealing",
-  "pickoff",
-  "wild_pitch",
-  "passed_ball",
-  "balk",
-  "defensive_indifference",
-  "error",
-  "appeal",
+export const RUNNER_REASONS = RunnerAdvanceReasonSchema.anyOf.map((item) => item.const);
+export const LINKED_RUNNER_REASONS = [
   "other",
-] as const;
+  ...RunnerStealRulingSchema.anyOf.map((item) => item.const),
+];
 export const RUNNER_OUT_KINDS = [
   "force",
   "tag",

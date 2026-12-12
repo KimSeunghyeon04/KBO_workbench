@@ -222,7 +222,8 @@ compiler는 metadata를 pitch fact로 전달하며 기존 경기 계산 규칙�
 
 `plate_result`에는 타석 결과와 타자에게 직접 귀속되는 정보만 둔다. 기존 주자의 진루·아웃·득점은
 별도 `runner_advance`다. 타석 play의 movement는 `plateResultEventId`를 참조하고 독립 movement는
-명시적 reason을 가진다.
+명시적 reason을 가진다. 연결 movement도 별도 도루·도루 실패·수비 무관심 판정을 가질 수 있다.
+플레이 소속과 실제 이동 결과는 판정과 별개다. SB와 CS는 주자의 기록 판정으로 센다.
 
 `compileStagingGameDocumentV2`는 strict decode 뒤 다음을 전체 계산한다.
 
@@ -358,7 +359,7 @@ typed 행으로 교체하거나 명시적으로 삭제한 행의 finding은 immu
 ## 8. PostgreSQL V3
 
 활성 DB는 PostgreSQL 16에 `database/v3/0001_v3_initial.sql`을 적용하고 migration head
-`database/v3/0020_official_pitcher_hands.sql`까지 올린다.
+`database/v3/0021_linked_runner_rulings.sql`까지 올린다.
 analytics/projection/registry/record correction contract는 `4/4/1/2`이다. V2 SQL은
 `database/migrations`에 복구용 legacy로
 보존하며 V2 DB에 V3 DDL을 적용하지 않는다. JSON, JSONB, ARRAY와 tracking EAV 컬럼은 사용하지 않는다.

@@ -8,7 +8,13 @@ import type {
   StagingRelayEventKind,
 } from "@kbo/contracts";
 
-import { formForKind, formFrom, type DrawerRequest, type FormState } from "./event-editor-registry";
+import {
+  LINKED_RUNNER_REASONS,
+  formForKind,
+  formFrom,
+  type DrawerRequest,
+  type FormState,
+} from "./event-editor-registry";
 import { canonicalIndexForRequest, playerSideForRole } from "./editor-context";
 
 export type AutofillField =
@@ -219,14 +225,13 @@ export function runnerContextModel(
     return manualFormPatch(current, {
       contextKind,
       plateResultEventId: "",
-      reason: "other",
     });
   const result = matchingLinkableResult(current.form, context);
   return automaticFormPatch(
     current,
     {
       contextKind,
-      reason: "other",
+      reason: LINKED_RUNNER_REASONS.includes(current.form.reason) ? current.form.reason : "other",
       plateResultEventId: result?.identity.eventId ?? "",
     },
     result === undefined ? {} : { plateResultEventId: assignment("직전 타석 결과", "position") },
@@ -314,7 +319,7 @@ export function queuedPlateResultModel(
     {
       contextKind: "plate_result",
       plateResultEventId,
-      reason: "other",
+      reason: LINKED_RUNNER_REASONS.includes(current.form.reason) ? current.form.reason : "other",
     },
     { plateResultEventId: assignment("앞선 추가 행", "relation") },
   );

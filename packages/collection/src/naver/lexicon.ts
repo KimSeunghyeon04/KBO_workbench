@@ -1,8 +1,11 @@
+import { Value } from "@sinclair/typebox/value";
+import { RunnerStealRulingSchema, RunnerAdvanceReasonSchema } from "@kbo/contracts";
 import type {
   BattedBallType,
   PitchCall,
   PlateResult,
   RunnerAdvanceReason,
+  RunnerAdvanceContext,
   RunnerOutKind,
   StagingRelayEvent,
 } from "@kbo/contracts";
@@ -273,7 +276,8 @@ export function runnerOutcomeDecision(
     candidates.push(candidate("out", "runner.text.out", 550, text));
   if (/진루|도루\s*성공/.test(text))
     candidates.push(candidate("safe", "runner.text.safe", 500, text));
-  if (/실패/.test(text)) candidates.push(candidate("out", "runner.text.failed", 450, text));
+  if (/실패/.test(text) && !/도루\s*실패/.test(text))
+    candidates.push(candidate("out", "runner.text.failed", 450, text));
   if (["safe", "out", "scored"].includes(row.outcomeCode ?? "")) {
     candidates.push(
       candidate(
@@ -308,48 +312,51 @@ export function runnerOutKind(textValue: string | null): RunnerOutKind {
   return "tag";
 }
 
-export function independentReasonDecision(
+export function runnerContextDecision(
   row: CanonicalNaverRow,
-): ParseDecision<RunnerAdvanceReason> {
+  plateResultEventId: string | null,
+): ParseDecision<RunnerAdvanceContext> {
+  const reason = runnerReasonDecision(row);
+  if (reason.status === "unresolved") return reason;
+  if (plateResultEventId === null) {
+    if (reason.status !== "matched") return reason;
+    return { ...reason, value: { kind: "independent", reason: reason.value } };
+  }
+  const context = { kind: "plate_result" as const, plateResultEventId };
+  if (reason.status === "matched" && Value.Check(RunnerStealRulingSchema, reason.value)) {
+    return { ...reason, value: { ...context, reason: reason.value } };
+  }
+  return { status: "matched", value: context, ruleId: "runner.plate_result", evidence: [] };
+}
+
+function runnerReasonDecision(row: CanonicalNaverRow): ParseDecision<RunnerAdvanceReason> {
   const text = row.relayText ?? "";
   const candidates: DecisionCandidate<RunnerAdvanceReason>[] = [];
-  const allowed: readonly RunnerAdvanceReason[] = [
-    "stolen_base",
-    "caught_stealing",
-    "pickoff",
-    "wild_pitch",
-    "passed_ball",
-    "balk",
-    "defensive_indifference",
-    "error",
-    "appeal",
-    "other",
-  ];
-  if (row.reasonCode !== null && allowed.includes(row.reasonCode as RunnerAdvanceReason)) {
+  if (Value.Check(RunnerAdvanceReasonSchema, row.reasonCode)) {
     candidates.push(
-      candidate(
-        row.reasonCode as RunnerAdvanceReason,
-        "runner_reason.structured",
-        500,
-        row.reasonCode,
-        "structured",
-      ),
+      candidate(row.reasonCode, "runner_reason.structured", 500, row.reasonCode, "structured"),
     );
   }
   const patterns: readonly [RegExp, RunnerAdvanceReason, string, number][] = [
-    [/도루.*진루(?!.*아웃)/, "stolen_base", "stolen_base_safe", 500],
+    // 실패시 describes the other runner's attempt, including when this runner scores.
     [
-      /도루\s*실패(?:로|하여|해)?\s*(?:아웃|태그아웃)?(?!.*실패시)/,
-      "caught_stealing",
-      "caught_stealing",
-      490,
+      /이중\s*도루\s*실패\s*시(?:에)?\s*(?:[123]루|홈|진루|득점)/,
+      "other",
+      "advance_on_failed_double_steal",
+      550,
     ],
-    [/도루/, "stolen_base", "stolen_base", 400],
+    [
+      /(?:수비\s*)?무관심\s*도루|수비\s*무관심/,
+      "defensive_indifference",
+      "defensive_indifference",
+      540,
+    ],
+    [/도루\s*실패/, "caught_stealing", "caught_stealing", 500],
+    [/도루(?:로|\s*성공)/, "stolen_base", "stolen_base", 400],
     [/견제/, "pickoff", "pickoff", 390],
     [/폭투/, "wild_pitch", "wild_pitch", 380],
     [/포일|패스트볼/, "passed_ball", "passed_ball", 370],
     [/보크/, "balk", "balk", 360],
-    [/수비무관심/, "defensive_indifference", "defensive_indifference", 350],
     [/실책/, "error", "error", 340],
     [/어필/, "appeal", "appeal", 330],
     [/주자의\s*재치|주루\s*방해|다른\s*주자\s*수비|태그\s*아웃/, "other", "other", 300],
@@ -363,7 +370,7 @@ export function independentReasonDecision(
   }
   return candidates.length === 0
     ? { status: "not_applicable" }
-    : decide(candidates, "runner_reason.conflict", "독립 주자 이동 사유가 서로 충돌합니다.");
+    : decide(candidates, "runner_reason.conflict", "주자 이동 판정이 서로 충돌합니다.");
 }
 
 export function substitutionSegments(

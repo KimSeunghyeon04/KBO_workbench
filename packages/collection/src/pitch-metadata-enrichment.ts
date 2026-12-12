@@ -2,9 +2,7 @@ import { canonicalStringify, type PitchEvent, type StagingGameDocumentV2 } from 
 
 import { hashRawGameBundle } from "./mapper.js";
 import { parseNaverPitchMetadata } from "./naver/pitch-metadata.js";
-import { decodeRelayRows } from "./naver/source-pipeline.js";
-import { isRecord, record } from "./naver/source-values.js";
-import type { CanonicalNaverRow } from "./naver/model.js";
+import { sourceRowReader } from "./naver/source-row-reader.js";
 import type { RawGameBundle, SourceFinding } from "./types.js";
 
 export interface PitchMetadataEnrichmentIssue {
@@ -36,7 +34,7 @@ export function buildNaverPitchMetadataEnrichment(
   const replacements: PitchEvent[] = [];
   const findings: SourceFinding[] = [];
   const issues: PitchMetadataEnrichmentIssue[] = [];
-  const blocks = new Map<string, ReadonlyMap<number, CanonicalNaverRow>>();
+  const readRow = sourceRowReader(bundle);
   for (const event of document.events) {
     if (event.kind !== "pitch") continue;
     const identity = event.identity;
@@ -51,33 +49,7 @@ export function buildNaverPitchMetadataEnrichment(
       blockIndex: identity.blockIndex,
       rowIndex: identity.eventIndex,
     };
-    const blockKey = canonicalStringify([identity.endpoint, identity.blockIndex]);
-    let rows = blocks.get(blockKey);
-    if (rows === undefined) {
-      let envelope = record(bundle.payloads[identity.endpoint]);
-      if (envelope.result !== undefined) envelope = record(envelope.result);
-      if (envelope.textRelayData !== undefined) envelope = record(envelope.textRelayData);
-      const rawBlocks = envelope.textRelays;
-      const rawBlock: unknown = Array.isArray(rawBlocks)
-        ? rawBlocks[identity.blockIndex]
-        : undefined;
-      if (!isRecord(rawBlock)) {
-        issues.push({ ...location, reason: "source_missing" });
-        continue;
-      }
-      rows = new Map(
-        decodeRelayRows([
-          {
-            endpoint: identity.endpoint,
-            endpointBlockIndex: identity.blockIndex,
-            sourceBlockIndex: identity.blockIndex,
-            block: rawBlock,
-          },
-        ]).map((row) => [row.rawIndex, row]),
-      );
-      blocks.set(blockKey, rows);
-    }
-    const row = rows.get(identity.eventIndex);
+    const row = readRow(identity);
     if (row === undefined) {
       issues.push({ ...location, reason: "source_missing" });
       continue;

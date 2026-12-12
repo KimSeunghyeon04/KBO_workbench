@@ -113,10 +113,9 @@ export function compileBaserunnerLines(
         current.extraBasesTaken +
         (successful ? Math.max(0, movement.toBase - movement.fromBase - 1) : 0),
       runs: current.runs + Number(movement.outcome === "scored"),
-      stolenBases: current.stolenBases + Number(movement.reason === "stolen_base" && successful),
-      caughtStealing:
-        current.caughtStealing +
-        Number(movement.reason === "caught_stealing" && movement.outcome === "out"),
+      // A fielding error can leave a runner safe despite an official caught stealing.
+      stolenBases: current.stolenBases + Number(movement.reason === "stolen_base"),
+      caughtStealing: current.caughtStealing + Number(movement.reason === "caught_stealing"),
       pickoffs:
         current.pickoffs + Number(movement.reason === "pickoff" && movement.outcome === "out"),
     });

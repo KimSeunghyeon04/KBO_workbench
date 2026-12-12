@@ -130,6 +130,60 @@ const dsn = process.env.KBO_TEST_POSTGRES_DSN;
 const describeIntegration = dsn === undefined ? describe.skip : describe;
 
 describeIntegration("PostgreSQL 16 V3 revision 및 analytics", () => {
+  it("타석과 연결된 주자의 실책 세이프와 도루 실패를 봉인하고 예전 버전의 해시를 보존한다", async () => {
+    const game = makeDocument([
+      { kind: "half_inning_start", payload: {} },
+      { kind: "batter_start", payload: { batterId: "a1", pitcherId: "hp1" } },
+      { kind: "plate_result", payload: { result: "single", batterId: "a1", pitcherId: "hp1" } },
+      { kind: "batter_start", payload: { batterId: "a2", pitcherId: "hp1" } },
+      ...Array.from({ length: 3 }, () => ({
+        kind: "pitch",
+        payload: { call: "called_strike", batterId: "a2", pitcherId: "hp1" },
+      })),
+      { kind: "plate_result", payload: { result: "strikeout", batterId: "a2", pitcherId: "hp1" } },
+      {
+        kind: "runner_advance",
+        payload: {
+          runnerId: "a1",
+          fromBase: 1,
+          toBase: 2,
+          outcome: "safe",
+          context: { kind: "plate_result", plateResultEventId: "e7" },
+        },
+      },
+    ]);
+    const old = await store.importRevision(game);
+    const draft = await store.loadCorrectionDraft(old.gameId, 1);
+    const event = draft.events[8];
+    if (event?.kind !== "runner_advance") throw new Error("missing runner");
+    const updated = applyCorrectionCommand(draft, {
+      kind: "replace_event",
+      eventId: event.identity.eventId,
+      commandId: "change-credit",
+      event: {
+        ...event,
+        payload: {
+          ...event.payload,
+          context: { kind: "plate_result", plateResultEventId: "e7", reason: "caught_stealing" },
+        },
+      },
+    });
+    const current = await store.importRevision(updated.document, {
+      fromIndependentSealedDraft: true,
+    });
+    expect(current.revision).toBe(2);
+    expect((await store.loadCorrectionDraft(old.gameId, 2)).events[8]).toMatchObject({
+      payload: {
+        outcome: "safe",
+        context: { kind: "plate_result", plateResultEventId: "e7", reason: "caught_stealing" },
+      },
+    });
+    expect((await store.loadCompiled(old.gameId, 1)).projectionHash).toBe(old.projectionHash);
+    expect((await store.loadCompiled(old.gameId, 2)).replay.baserunnerLines).toMatchObject([
+      { playerId: "a1", stolenBases: 0, caughtStealing: 1 },
+    ]);
+  });
+
   it("reads correction job history and ordered seasons in one statement", async () => {
     const repository = new RecordCorrectionRepository(pool, EXPECTED_MIGRATION_VERSION);
     await pool.query(

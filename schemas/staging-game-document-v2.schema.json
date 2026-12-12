@@ -635,6 +635,13 @@
                             "minLength": 1,
                             "maxLength": 200,
                             "type": "string"
+                          },
+                          "reason": {
+                            "anyOf": [
+                              { "const": "stolen_base", "type": "string" },
+                              { "const": "caught_stealing", "type": "string" },
+                              { "const": "defensive_indifference", "type": "string" }
+                            ]
                           }
                         }
                       },
@@ -648,11 +655,11 @@
                             "anyOf": [
                               { "const": "stolen_base", "type": "string" },
                               { "const": "caught_stealing", "type": "string" },
+                              { "const": "defensive_indifference", "type": "string" },
                               { "const": "pickoff", "type": "string" },
                               { "const": "wild_pitch", "type": "string" },
                               { "const": "passed_ball", "type": "string" },
                               { "const": "balk", "type": "string" },
-                              { "const": "defensive_indifference", "type": "string" },
                               { "const": "error", "type": "string" },
                               { "const": "appeal", "type": "string" },
                               { "const": "other", "type": "string" }

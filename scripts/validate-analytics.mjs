@@ -146,7 +146,7 @@ if (options["--cleanup"]) {
     PGPASSWORD: password,
     PGDATABASE: "kbo_validation",
     KBO_DATA_DIR: path.join(directory, "workspace"),
-    EXPECTED_MIGRATION_VERSION: "0020_official_pitcher_hands",
+    EXPECTED_MIGRATION_VERSION: "0021_linked_runner_rulings",
     MIGRATIONS_DIR: path.join(root, "database", "v3"),
     KBO_ANALYST_USER: "",
     KBO_ANALYST_PASSWORD: "",

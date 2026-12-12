@@ -13,7 +13,7 @@ import {
   battedBallTypeDecision,
   battingOrderFromPosition,
   buntDecision,
-  independentReasonDecision,
+  runnerContextDecision,
   incomingFieldPosition,
   inferredBatterDestination,
   kindDecision,
@@ -265,15 +265,18 @@ function emitRunnerAdvance(
   const runner = resolveRunner(row, fromBase, toBase, outcome.value, context);
   if (runner.status !== "matched")
     return unresolvedRow(base, row, "entity", runner, "runner_advance");
-  const reason = independentReasonDecision(row);
-  const latestResult = context.latestPlateResult[`${String(row.inning)}:${row.half}`] ?? null;
-  if (row.plateResultEventId === null && latestResult === null && reason.status !== "matched") {
+  const plateResultEventId =
+    row.plateResultEventId ??
+    context.latestPlateResult[`${String(row.inning)}:${row.half}`] ??
+    null;
+  const movementContext = runnerContextDecision(row, plateResultEventId);
+  if (movementContext.status !== "matched") {
     return unresolvedRow(
       base,
       row,
       "link",
-      reason.status === "unresolved"
-        ? reason
+      movementContext.status === "unresolved"
+        ? movementContext
         : missing("runner.context_missing", "연결할 타석 결과나 독립 주자 이동 사유가 없습니다."),
       "runner_advance",
     );
@@ -292,15 +295,7 @@ function emitRunnerAdvance(
         ...(row.responsiblePitcherId === null
           ? {}
           : { responsiblePitcherId: row.responsiblePitcherId }),
-        context:
-          row.plateResultEventId !== null
-            ? { kind: "plate_result", plateResultEventId: row.plateResultEventId }
-            : latestResult !== null
-              ? { kind: "plate_result", plateResultEventId: latestResult }
-              : {
-                  kind: "independent",
-                  reason: reason.status === "matched" ? reason.value : "other",
-                },
+        context: movementContext.value,
       },
     },
     findings: [],

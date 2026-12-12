@@ -98,6 +98,58 @@ describe("원자적 주자 위치 해석", () => {
     );
   });
 
+  it.each([
+    ["stolen_base", "safe", 1, 0, 1],
+    ["caught_stealing", "safe", 0, 1, 1],
+    ["caught_stealing", "out", 0, 1, 2],
+    ["defensive_indifference", "safe", 0, 0, 1],
+    [undefined, "safe", 0, 0, 1],
+  ] as const)(
+    "삼진에 연결된 %s, %s 의 판정은 실제 아웃과 별개다",
+    (reason, outcome, stolenBases, caughtStealing, outs) => {
+      const replay = compileStagingGameDocumentV2(
+        makeDocument([
+          { kind: "half_inning_start", payload: {} },
+          { kind: "batter_start", payload: { batterId: "a1", pitcherId: "hp1" } },
+          { kind: "plate_result", payload: { result: "single", batterId: "a1", pitcherId: "hp1" } },
+          { kind: "batter_start", payload: { batterId: "a2", pitcherId: "hp1" } },
+          ...Array.from({ length: 3 }, () => ({
+            kind: "pitch",
+            payload: { call: "called_strike", batterId: "a2", pitcherId: "hp1" },
+          })),
+          {
+            kind: "plate_result",
+            payload: { result: "strikeout", batterId: "a2", pitcherId: "hp1" },
+          },
+          {
+            kind: "runner_advance",
+            payload: {
+              runnerId: "a1",
+              fromBase: 1,
+              toBase: 2,
+              outcome,
+              ...(outcome === "out" ? { outKind: "tag" } : {}),
+              context: {
+                kind: "plate_result",
+                plateResultEventId: "e7",
+                ...(reason ? { reason } : {}),
+              },
+            },
+          },
+        ]),
+      );
+      expect(replay.findings.filter((f) => f.severity === "blocking")).toEqual([]);
+      expect(replay.plays.at(-1)).toMatchObject({
+        kind: "plate_result",
+        relayEventIds: ["e7", "e8"],
+      });
+      expect(replay.finalState.outs).toBe(outs);
+      expect(replay.finalState.bases[1]?.runnerId ?? null).toBe(outcome === "out" ? null : "a1");
+      expect(replay.baserunnerLines).toMatchObject([
+        { playerId: "a1", stolenBases, caughtStealing, advances: outcome === "out" ? 0 : 1 },
+      ]);
+    },
+  );
   it("이중도루의 성공 주자와 아웃 주자를 하나의 원자적 play로 묶는다", () => {
     const replay = compileStagingGameDocumentV2(
       makeDocument([

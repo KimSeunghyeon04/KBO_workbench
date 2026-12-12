@@ -156,21 +156,32 @@ export const RunnerOutKindSchema = Type.Union([
   Type.Literal("abandonment"),
 ]);
 export type RunnerOutKind = Static<typeof RunnerOutKindSchema>;
-export const RunnerAdvanceReasonSchema = Type.Union([
+export const RunnerStealRulingSchema = Type.Union([
   Type.Literal("stolen_base"),
   Type.Literal("caught_stealing"),
+  Type.Literal("defensive_indifference"),
+]);
+export type RunnerStealRuling = Static<typeof RunnerStealRulingSchema>;
+export const RunnerAdvanceReasonSchema = Type.Union([
+  ...RunnerStealRulingSchema.anyOf,
   Type.Literal("pickoff"),
   Type.Literal("wild_pitch"),
   Type.Literal("passed_ball"),
   Type.Literal("balk"),
-  Type.Literal("defensive_indifference"),
   Type.Literal("error"),
   Type.Literal("appeal"),
   Type.Literal("other"),
 ]);
 export type RunnerAdvanceReason = Static<typeof RunnerAdvanceReasonSchema>;
 export const RunnerAdvanceContextSchema = Type.Union([
-  Type.Object({ kind: Type.Literal("plate_result"), plateResultEventId: IdentifierSchema }, strict),
+  Type.Object(
+    {
+      kind: Type.Literal("plate_result"),
+      plateResultEventId: IdentifierSchema,
+      reason: Type.Optional(RunnerStealRulingSchema),
+    },
+    strict,
+  ),
   Type.Object({ kind: Type.Literal("independent"), reason: RunnerAdvanceReasonSchema }, strict),
 ]);
 export type RunnerAdvanceContext = Static<typeof RunnerAdvanceContextSchema>;

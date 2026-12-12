@@ -69,6 +69,7 @@ export {
   type KboRecordCorrectionControlOption,
   type ParsedRecordCorrectionPage,
 } from "./kbo-record-correction/parser.js";
+export { buildNaverRunnerRulingCorrections } from "./runner-rulings.js";
 export { hashRawGameBundle, mapNaverGame, sourceSeasonFromNaverBundle } from "./mapper.js";
 export {
   buildNaverPitchMetadataEnrichment,

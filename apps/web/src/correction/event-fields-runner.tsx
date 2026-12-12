@@ -6,7 +6,13 @@ import {
   runnerOutcomeModel,
   runnerPlayerModel,
 } from "./event-editor-autofill";
-import { RUNNER_OUT_KINDS, RUNNER_REASONS, type FormState } from "./event-editor-registry";
+import { runnerReasonLabel } from "./event-presentation";
+import {
+  LINKED_RUNNER_REASONS,
+  RUNNER_OUT_KINDS,
+  RUNNER_REASONS,
+  type FormState,
+} from "./event-editor-registry";
 import {
   AutofillHint,
   autoHint,
@@ -131,7 +137,7 @@ export function RunnerFields({
           <option value="independent">독립 주자 플레이</option>
         </select>
       </label>
-      {form.contextKind === "plate_result" ? (
+      {form.contextKind === "plate_result" && (
         <label>
           연결할 타석 결과
           <select
@@ -150,18 +156,21 @@ export function RunnerFields({
           </select>
           <AutofillHint reason={autofillReason(assignments, "plateResultEventId")} />
         </label>
-      ) : (
-        <label>
-          독립 사유
-          <select value={form.reason} onChange={(event) => update({ reason: event.target.value })}>
-            {RUNNER_REASONS.map((item) => (
-              <option value={item} key={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
       )}
+      <label>
+        {form.contextKind === "plate_result" ? "주루 기록 판정" : "독립 사유"}
+        <select value={form.reason} onChange={(event) => update({ reason: event.target.value })}>
+          {(form.contextKind === "plate_result" ? LINKED_RUNNER_REASONS : RUNNER_REASONS).map(
+            (item) => (
+              <option value={item} key={item}>
+                {item === "other" && form.contextKind === "plate_result"
+                  ? "타석 결과에 따른 이동"
+                  : runnerReasonLabel(item)}
+              </option>
+            ),
+          )}
+        </select>
+      </label>
       {form.outcome === "out" ? (
         <label className="check-row">
           <input

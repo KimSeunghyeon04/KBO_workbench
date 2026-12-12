@@ -641,8 +641,7 @@ function relaySubtypeRow(
           event.payload.context.kind === "plate_result"
             ? event.payload.context.plateResultEventId
             : null,
-        runner_reason:
-          event.payload.context.kind === "independent" ? event.payload.context.reason : null,
+        runner_reason: event.payload.context.reason ?? null,
       },
     };
   }

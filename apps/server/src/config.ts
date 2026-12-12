@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 export const EXPECTED_POSTGRES_MAJOR_VERSION = 16;
-export const EXPECTED_MIGRATION_VERSION = "0020_official_pitcher_hands";
+export const EXPECTED_MIGRATION_VERSION = "0021_linked_runner_rulings";
 
 export interface AppConfig {
   readonly analysisAutoRefresh: boolean;

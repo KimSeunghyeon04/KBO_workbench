@@ -134,7 +134,11 @@ function hydrateEvent(row: ProjectionRow): StagingRelayEvent {
             : { responsiblePitcherId: text(row.responsible_pitcher_id) }),
           context:
             row.runner_context_kind === "plate_result"
-              ? { kind: "plate_result", plateResultEventId: text(row.plate_result_event_id) }
+              ? {
+                  kind: "plate_result",
+                  plateResultEventId: text(row.plate_result_event_id),
+                  ...(row.runner_reason === null ? {} : { reason: text(row.runner_reason) }),
+                }
               : {
                   kind: "independent",
                   reason: text(row.runner_reason),

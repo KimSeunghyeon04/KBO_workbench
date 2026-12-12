@@ -31,10 +31,14 @@ PostgreSQL은 검증된 `StagingGameDocumentV2`를 typed fact로 투영해 봉�
 
 - PostgreSQL 16
 - fresh baseline: `database/v3/0001_v3_initial.sql`
-- migration head: `database/v3/0020_official_pitcher_hands.sql`
+- migration head: `database/v3/0021_linked_runner_rulings.sql`
 - analytics/projection/registry/record correction contract: `4/4/1/2`
 - schema: `catalog`, `workbench`, `baseball`, `registry`, `record_correction`, `analytics`
 - JSON, JSONB, ARRAY, tracking EAV 컬럼 없음
+
+0021은 `relay_runner_advances`의 결과 연결 행에도 도루·도루 실패·수비 무관심 판정을 허용한다.
+기존 `plate_result_event_id`, `runner_outcome`, `runner_reason` 열과 해시 순서를 유지한다.
+마이그레이션은 과거 판정이나 봉인 통계를 덮어쓰지 않는다. 통계 변경에는 원문을 검증한 새 revision이 필요하다.
 
 V3 baseline은 빈 DB에만 적용한다. `database/migrations`의 V2 SQL은 backup 복구와 current export
 검증용 legacy이며 V2 DB에 V3 DDL을 적용하지 않는다. Compose의 V3 volume은
