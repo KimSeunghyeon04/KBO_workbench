@@ -12,6 +12,8 @@ import { PlayerSearch, reportPlayerOption } from "../analysis/player-analysis-se
 import "../styles/pitch-analysis.css";
 import "../styles/analysis-evidence.css";
 const percent = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(1)}%`);
+const pageSize = 50;
+
 export function BaserunningPage() {
   const [params, setParams] = useSearchParams(),
     selected = new URLSearchParams(params),
@@ -20,8 +22,8 @@ export function BaserunningPage() {
   const scope = scopeFromParams(season, selected),
     query = { season, ...scope.options },
     playerId = params.get("player"),
-    requestedPage = Number(params.get("playerPage") ?? 0),
-    playerPage = Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0;
+    requestedPage = Number(params.get("playerPage") ?? 0);
+  const playersHeading = useRef<HTMLHeadingElement>(null);
   const selectionHeading = useRef<HTMLHeadingElement>(null);
   const pendingSelection = useRef<string | null>(null);
   const result = useQuery({
@@ -35,7 +37,15 @@ export function BaserunningPage() {
     if (key !== "playerPage" && key !== "player") next.delete("playerPage");
     setParams(next);
   }
+  function changePage(page: number) {
+    change("playerPage", String(page));
+    playersHeading.current?.focus();
+  }
   const data = result.data;
+  const pageCount = Math.max(1, Math.ceil((data?.players.length ?? 0) / pageSize));
+  const playerPage = Number.isSafeInteger(requestedPage)
+    ? Math.max(0, Math.min(requestedPage, pageCount - 1))
+    : 0;
   useEffect(() => {
     if (pendingSelection.current === null || data?.playerId !== pendingSelection.current) return;
     pendingSelection.current = null;
@@ -133,13 +143,15 @@ export function BaserunningPage() {
           {[
             {
               title: "선수별 주루",
-              rows: data.players.slice(playerPage * 50, playerPage * 50 + 50),
+              rows: data.players.slice(playerPage * pageSize, (playerPage + 1) * pageSize),
               paged: true,
             },
             { title: "팀별 주루", rows: data.teams, paged: false },
           ].map((group) => (
             <section className="panel" key={group.title}>
-              <h2>{group.title}</h2>
+              <h2 ref={group.paged ? playersHeading : null} tabIndex={-1}>
+                {group.title}
+              </h2>
               <p>
                 SB/(SB+CS). 견제사는 CS와 별도로 유지합니다. 경기 수는 해당 선수·팀의 주루 기록이
                 있는 경기 수입니다.
@@ -170,6 +182,11 @@ export function BaserunningPage() {
                     </tr>
                   </thead>
                   <tbody>
+                    {group.rows.length === 0 && (
+                      <tr>
+                        <td colSpan={10}>선택한 조건에 해당하는 주루 기록이 없습니다.</td>
+                      </tr>
+                    )}
                     {group.rows.map((r) => (
                       <tr key={`${r.identity}-${r.teamId}`}>
                         <th>
@@ -198,25 +215,21 @@ export function BaserunningPage() {
                   </tbody>
                 </table>
               </div>
-              {group.paged && (
-                <>
-                  <button
-                    disabled={playerPage === 0}
-                    onClick={() => change("playerPage", String(playerPage - 1))}
-                  >
+              {group.paged && pageCount > 1 && (
+                <div className="analysis-pagination">
+                  <button disabled={playerPage === 0} onClick={() => changePage(playerPage - 1)}>
                     이전 선수
                   </button>
-                  <span>
-                    {" "}
-                    {playerPage + 1} / {Math.max(1, Math.ceil(data.players.length / 50))}{" "}
+                  <span aria-live="polite" aria-atomic="true">
+                    {playerPage + 1} / {pageCount}
                   </span>
                   <button
-                    disabled={(playerPage + 1) * 50 >= data.players.length}
-                    onClick={() => change("playerPage", String(playerPage + 1))}
+                    disabled={playerPage === pageCount - 1}
+                    onClick={() => changePage(playerPage + 1)}
                   >
                     다음 선수
                   </button>
-                </>
+                </div>
               )}
             </section>
           ))}

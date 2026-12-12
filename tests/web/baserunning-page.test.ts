@@ -118,5 +118,71 @@ it.each([false, true])(
     expect(
       screen.getByRole("link", { name: "2025-05-01 · 주루 장면 · r1" }).getAttribute("href"),
     ).toContain("revision=1");
+    expect(screen.queryByRole("button", { name: "다음 선수" })).toBeNull();
   },
 );
+
+it("bounds stale player pages and returns focus to the first results on navigation", async () => {
+  const query = { season: 2025, competition: "regular" } as const;
+  const response: BaserunningResponse = {
+    query,
+    scope: resolveAnalysisScope(query),
+    sourceHash: "a".repeat(64),
+    playerId: null,
+    players: Array.from({ length: 51 }, (_, index) => ({
+      identity: `naver:r${index}`,
+      playerId: `r${index}`,
+      name: `주자 ${index + 1}`,
+      teamId: "AWAY",
+      teamName: "원정",
+      games: 1,
+      advances: 1,
+      extraBases: 0,
+      runs: 0,
+      stolenBases: 0,
+      caughtStealing: 0,
+      pickoffs: 0,
+      stealRate: null,
+    })),
+    teams: [],
+    opportunities: [],
+    opportunitySummary: {
+      candidates: 0,
+      eligible: 0,
+      extraBase: 0,
+      noExtraBase: 0,
+      out: 0,
+      unknown: 0,
+      excludedComplex: 0,
+      extraBaseRate: null,
+    },
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(response))));
+  const client = createAnalysisQueryClient();
+  clients.push(client);
+  render(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/analysis/baserunning?season=2025&playerPage=8"] },
+        createElement(BaserunningPage),
+      ),
+    ),
+  );
+  const table = within(await screen.findByRole("table", { name: "선수별 주루" }));
+  expect(table.getByRole("button", { name: "주자 51" })).toBeTruthy();
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  const next = screen.getByRole("button", { name: "다음 선수" });
+  expect(next.hasAttribute("disabled")).toBe(true);
+  const heading = screen.getByRole("heading", { name: "선수별 주루" });
+  fireEvent.click(screen.getByRole("button", { name: "이전 선수" }));
+  expect(document.activeElement).toBe(heading);
+  expect(table.getAllByRole("button")).toHaveLength(50);
+  expect(table.getByRole("button", { name: "주자 1" })).toBeTruthy();
+  next.focus();
+  fireEvent.click(next);
+  expect(document.activeElement).toBe(heading);
+  expect(table.getAllByRole("button")).toHaveLength(1);
+});
