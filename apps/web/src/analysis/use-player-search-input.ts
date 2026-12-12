@@ -20,6 +20,7 @@ export function usePlayerSearchInput(search: string, onSearch: (value: string) =
 
   return {
     isComposing,
+    clearSearch: () => update(""),
     inputProps: {
       value: draft,
       onChange(event: ChangeEvent<HTMLInputElement>) {

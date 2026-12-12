@@ -125,6 +125,11 @@ it("paginates the results and searches locally by any observed ID", async () => 
   expect(within(list).getAllByRole("link")).toHaveLength(48);
   fireEvent.click(screen.getByRole("button", { name: "다음 선수" }));
   expect(within(list).getAllByRole("link")).toHaveLength(7);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "선수 목록" }));
+  expect(screen.getByText(/49–55번째/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "이전 선수" }));
+  expect(within(list).getAllByRole("link")).toHaveLength(48);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "선수 목록" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "선수 검색" }), {
     target: { value: "OLD-DUAL" },
   });
@@ -143,6 +148,7 @@ it("restores a normalized name search and replaces edited query history", async 
   });
   await screen.findByRole("heading", { name: "검색 결과가 없습니다" });
   fireEvent.click(screen.getByRole("button", { name: "검색 초기화" }));
+  expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "선수 검색" }));
   expect(screen.getByRole("link", { name: "동명 선수 분석 보기" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "이전 화면" }));
   expect(screen.getByLabelText("현재 주소").textContent).toBe("/previous");

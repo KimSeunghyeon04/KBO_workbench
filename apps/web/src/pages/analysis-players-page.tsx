@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { playerBasicHref } from "../analysis/player-analysis-navigation";
 import {
@@ -16,10 +16,12 @@ const pageSize = 48;
 
 export function AnalysisPlayersPage() {
   const idPrefix = useId();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
   const [params, setParams] = useSearchParams();
   const directory = usePlayerDirectory();
   const search = params.get("q") ?? "";
-  const { inputProps } = usePlayerSearchInput(search, changeSearch);
+  const { inputProps, clearSearch } = usePlayerSearchInput(search, changeSearch);
   const matches = useMemo(
     () => filterDirectoryPlayers(directory.data ?? [], search),
     [directory.data, search],
@@ -30,6 +32,9 @@ export function AnalysisPlayersPage() {
     ? Math.max(1, Math.min(requestedPage, pageCount))
     : 1;
 
+  const start = (page - 1) * pageSize;
+  const end = Math.min(start + pageSize, matches.length);
+
   function changeSearch(value: string) {
     setParams(value === "" ? {} : { q: value }, { replace: true });
   }
@@ -38,6 +43,7 @@ export function AnalysisPlayersPage() {
     const next = new URLSearchParams(params);
     next.set("page", String(value));
     setParams(next);
+    resultsHeading.current?.focus();
   }
 
   return (
@@ -51,7 +57,12 @@ export function AnalysisPlayersPage() {
         <div className="analysis-primary-filters">
           <label>
             선수 검색
-            <input type="search" placeholder="전체 선수 이름 또는 ID" {...inputProps} />
+            <input
+              ref={searchInput}
+              type="search"
+              placeholder="전체 선수 이름 또는 ID"
+              {...inputProps}
+            />
           </label>
         </div>
       </section>
@@ -74,10 +85,13 @@ export function AnalysisPlayersPage() {
       {directory.data && (
         <>
           <div className="analysis-player-results-heading">
-            <h2>선수 목록</h2>
+            <h2 ref={resultsHeading} tabIndex={-1}>
+              선수 목록
+            </h2>
             <p aria-live="polite" aria-atomic="true">
               검색 결과 {matches.length.toLocaleString()}명 · 전체{" "}
               {directory.data.length.toLocaleString()}명
+              {pageCount > 1 && ` · ${(start + 1).toLocaleString()}–${end.toLocaleString()}번째`}
             </p>
           </div>
           {directory.data.length === 0 ? (
@@ -87,14 +101,21 @@ export function AnalysisPlayersPage() {
           ) : matches.length === 0 ? (
             <section className="panel analysis-player-empty" role="status">
               <h2>검색 결과가 없습니다</h2>
-              <button type="button" className="analysis-button" onClick={() => changeSearch("")}>
+              <button
+                type="button"
+                className="analysis-button"
+                onClick={() => {
+                  clearSearch();
+                  searchInput.current?.focus();
+                }}
+              >
                 검색 초기화
               </button>
             </section>
           ) : (
             <>
               <ul className="analysis-player-list" aria-label="선수 목록">
-                {matches.slice((page - 1) * pageSize, page * pageSize).map((player, index) => {
+                {matches.slice(start, end).map((player, index) => {
                   const season = player.seasons[0]?.season;
                   if (season === undefined) return null;
                   const { teams } = playerCareer(player);
